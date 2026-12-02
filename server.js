@@ -90,7 +90,7 @@ app.post("/api/sync", (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Fast IPv4 Streaming Ad-Blocking Proxy with SPA Fetch/XHR Interception ---
+// --- Fast IPv4 Streaming Ad-Blocking Proxy with Storage Shim & SPA Fetch/XHR Interception ---
 const AD_DOMAINS = [
   "doubleclick.net",
   "googlesyndication.com",
@@ -184,6 +184,21 @@ app.all("/browse", async (req, res) => {
         ${adBlockPayload}
         <script>
           (function() {
+            // Prevent React/Next.js crashes when storage is restricted in iframes
+            try {
+              var test = window.localStorage.length;
+            } catch (e) {
+              var mem = {};
+              var fakeStorage = {
+                getItem: function(k) { return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null; },
+                setItem: function(k, v) { mem[k] = String(v); },
+                removeItem: function(k) { delete mem[k]; },
+                clear: function() { mem = {}; }
+              };
+              Object.defineProperty(window, "localStorage", { value: fakeStorage });
+              Object.defineProperty(window, "sessionStorage", { value: fakeStorage });
+            }
+
             var PROXY = ${JSON.stringify(proxyPrefix)};
             var ORIG_ORIGIN = ${JSON.stringify(parsedOrigin)};
             window.open = function() { return null; };
