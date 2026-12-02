@@ -26,11 +26,12 @@ const app = express();
 const DB_FILE = path.join(__dirname, "users.json");
 
 app.set("trust proxy", 1);
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "4mb" }));
+app.use(express.urlencoded({ extended: true, limit: "4mb" }));
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
   if (req.method === "OPTIONS") return res.sendStatus(200);
   next();
 });
@@ -56,7 +57,7 @@ function getCached(key) {
 
 function setCached(key, buffer, contentType) {
   const size = buffer.length;
-  if (size > 15 * 1024 * 1024) return;
+  if (size > 20 * 1024 * 1024) return;
   while (currentCacheBytes + size > MAX_CACHE_BYTES && assetCache.size > 0) {
     const oldestKey = assetCache.keys().next().value;
     const oldest = assetCache.get(oldestKey);
@@ -72,7 +73,7 @@ function setCached(key, buffer, contentType) {
   currentCacheBytes += size;
 }
 
-// --- Server-Side User & Bookmark Storage (Atomic Writes) ---
+// --- Server-Side User & Bookmark Storage ---
 function readUsers() {
   try {
     if (!fs.existsSync(DB_FILE)) return {};
@@ -169,7 +170,7 @@ app.post("/api/sync", (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Multi-Core RAM-Cached Ad-Blocking Proxy with Clean Next.js/SPA Support ---
+// --- Multi-Core RAM-Cached Proxy with Sitelock Bypass & Full Web Support ---
 const AD_DOMAINS = [
   "doubleclick.net",
   "googlesyndication.com",
@@ -204,6 +205,8 @@ function resolveAndProxy(rawUrl, baseUrl, proxyPrefix, proxyHost) {
     trimmed.startsWith("data:") ||
     trimmed.startsWith("blob:") ||
     trimmed.startsWith("javascript:") ||
+    trimmed.startsWith("mailto:") ||
+    trimmed.startsWith("tel:") ||
     trimmed.startsWith("#") ||
     trimmed.includes("/browse?url=")
   ) {
@@ -243,22 +246,38 @@ app.all("/browse", async (req, res) => {
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9000);
+  const timeout = setTimeout(() => controller.abort(), 12000);
 
   try {
+    const parsedTarget = new URL(targetUrl);
+    // Spoof Referer/Origin so game sitelocks (e.g., CrazyGames nested builds) see their own domain
+    let spoofReferer = parsedTarget.origin + "/";
+    if (parsedTarget.hostname.includes("crazygames.com")) {
+      spoofReferer = "https://www.crazygames.com/";
+    }
+
     const fetchOptions = {
       method: req.method,
       signal: controller.signal,
+      redirect: "follow",
       headers: {
-        "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
-        "Accept": req.headers["accept"] || "*/*",
-        "Accept-Language": "en-US,en;q=0.9"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept": req.headers["accept"] || "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": spoofReferer,
+        "Origin": new URL(spoofReferer).origin
       }
     };
 
-    if (req.method !== "GET" && req.method !== "HEAD" && req.body && Object.keys(req.body).length > 0) {
-      fetchOptions.headers["Content-Type"] = req.headers["content-type"] || "application/json";
-      fetchOptions.body = JSON.stringify(req.body);
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      const ct = req.headers["content-type"] || "";
+      if (ct.includes("application/json") && req.body) {
+        fetchOptions.headers["Content-Type"] = "application/json";
+        fetchOptions.body = JSON.stringify(req.body);
+      } else if (req.body && typeof req.body === "object" && Object.keys(req.body).length > 0) {
+        fetchOptions.headers["Content-Type"] = "application/x-www-form-urlencoded";
+        fetchOptions.body = new URLSearchParams(req.body).toString();
+      }
     }
 
     const response = await fetch(targetUrl, fetchOptions);
@@ -268,6 +287,8 @@ app.all("/browse", async (req, res) => {
     res.setHeader("Content-Type", contentType);
     res.removeHeader("X-Frame-Options");
     res.removeHeader("Content-Security-Policy");
+    res.removeHeader("Cross-Origin-Embedder-Policy");
+    res.removeHeader("Cross-Origin-Opener-Policy");
 
     const finalUrl = response.url || targetUrl;
     const parsedOrigin = new URL(finalUrl).origin;
@@ -301,9 +322,9 @@ app.all("/browse", async (req, res) => {
         `;
       }
 
-      // Rewrite <script src>, <link href>, <img src>, <source src>, and <iframe src> without <base>
+      // Rewrite static src / href / action attributes
       html = html.replace(
-        /(<(?:script|link|img|source|iframe)\b[^>]*?\b(?:src|href)=["'])([^"']+)(["'])/gi,
+        /(<(?:script|link|img|source|iframe|video|audio)\b[^>]*?\b(?:src|href)=["'])([^"']+)(["'])/gi,
         (match, prefix, urlVal, quote) => {
           return prefix + resolveAndProxy(urlVal, finalUrl, proxyPrefix, proxyHost) + quote;
         }
@@ -314,16 +335,45 @@ app.all("/browse", async (req, res) => {
         <script>
           (function() {
             var PROXY = ${JSON.stringify(proxyPrefix)};
+            var ORIG_URL = ${JSON.stringify(finalUrl)};
             var ORIG_ORIGIN = ${JSON.stringify(parsedOrigin)};
+            var SPOOF_REF = ${JSON.stringify(spoofReferer)};
             var PROXY_HOST = ${JSON.stringify(proxyHost)};
-            window.open = function() { return null; };
+
+            // Notify Nova Browser parent shell of current page URL & title for tabs/history
+            function notifyParent() {
+              try {
+                if (window.parent && window.parent !== window) {
+                  window.parent.postMessage({
+                    type: "nova-nav",
+                    url: ORIG_URL,
+                    title: document.title || ORIG_URL
+                  }, "*");
+                }
+              } catch (e) {}
+            }
+            window.addEventListener("DOMContentLoaded", notifyParent);
+            window.addEventListener("load", notifyParent);
+            setTimeout(notifyParent, 400);
+
+            // Bypass game sitelocks checking document.referrer
+            try {
+              Object.defineProperty(document, "referrer", {
+                get: function() { return SPOOF_REF; }
+              });
+            } catch (e) {}
+
+            window.open = function(u) {
+              if (u) location.href = toProxy(u);
+              return null;
+            };
 
             function toProxy(u) {
               try {
                 if (!u || typeof u !== "string") return u;
                 if (u.startsWith("data:") || u.startsWith("blob:") || u.startsWith("javascript:") || u.startsWith("#")) return u;
                 if (u.includes("/browse?url=")) return u;
-                var abs = new URL(u, ORIG_ORIGIN).href;
+                var abs = new URL(u, ORIG_URL).href;
                 if (PROXY_HOST && abs.includes(PROXY_HOST)) return u;
                 if (abs.startsWith("http://") || abs.startsWith("https://")) {
                   return PROXY + encodeURIComponent(abs);
@@ -332,7 +382,7 @@ app.all("/browse", async (req, res) => {
               return u;
             }
 
-            // 1. Safe in-memory storage fallback
+            // Safe in-memory storage fallback
             try {
               var test = window.localStorage.length;
             } catch (e) {
@@ -347,7 +397,7 @@ app.all("/browse", async (req, res) => {
               try { Object.defineProperty(window, "sessionStorage", { value: fakeStorage }); } catch (err) {}
             }
 
-            // 2. Stub ServiceWorker registration so cross-origin SPAs don't log errors
+            // Stub ServiceWorker registration
             if (navigator.serviceWorker) {
               try {
                 navigator.serviceWorker.register = function() {
@@ -356,13 +406,15 @@ app.all("/browse", async (req, res) => {
               } catch (e) {}
             }
 
-            // 3. Fix Next.js & SPA Router pushState/replaceState
+            // Safe pushState / replaceState that updates parent address bar
             var origPush = history.pushState;
             var origReplace = history.replaceState;
             function safeStateUrl(u) {
               if (!u) return u;
               try {
-                var abs = new URL(String(u), ORIG_ORIGIN).href;
+                var abs = new URL(String(u), ORIG_URL).href;
+                ORIG_URL = abs;
+                notifyParent();
                 return PROXY + encodeURIComponent(abs);
               } catch (e) {
                 return location.href;
@@ -379,7 +431,7 @@ app.all("/browse", async (req, res) => {
               } catch (e) {}
             };
 
-            // 4. Intercept dynamic <script>, <link>, <img>, and <iframe> tags
+            // Intercept dynamic <script>, <link>, <img>, and <iframe> tags safely
             var origCreate = document.createElement;
             document.createElement = function(tag) {
               var el = origCreate.call(document, tag);
@@ -394,14 +446,16 @@ app.all("/browse", async (req, res) => {
                 if (desc && desc.set) {
                   Object.defineProperty(el, prop, {
                     get: desc.get,
-                    set: function(val) { desc.set.call(this, toProxy(val)); }
+                    set: function(val) {
+                      desc.set.call(this, toProxy(val));
+                    }
                   });
                 }
               }
               return el;
             };
 
-            // 5. Route SPA fetch() calls through RAM-cached proxy
+            // Route fetch() calls through proxy
             var origFetch = window.fetch;
             window.fetch = function(input, init) {
               if (typeof input === "string") {
@@ -412,35 +466,41 @@ app.all("/browse", async (req, res) => {
               return origFetch.call(this, input, init);
             };
 
-            // 6. Route XHR calls through RAM-cached proxy
+            // Route XHR calls through proxy
             var origOpen = XMLHttpRequest.prototype.open;
             XMLHttpRequest.prototype.open = function(method, url) {
               arguments[1] = toProxy(url);
               return origOpen.apply(this, arguments);
             };
 
-            // 7. Keep clicked links and GET form submissions inside proxy
+            // Keep clicked links inside proxy
             document.addEventListener("click", function(e) {
               var a = e.target.closest("a[href]");
               if (!a) return;
               var rawHref = a.getAttribute("href");
               if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) return;
               e.preventDefault();
-              var abs = new URL(rawHref, ORIG_ORIGIN).href;
+              var abs = new URL(rawHref, ORIG_URL).href;
               location.href = abs.includes("/browse?url=") ? abs : PROXY + encodeURIComponent(abs);
             }, true);
 
+            // Handle both GET and POST form submissions (e.g., DuckDuckGo search, logins)
             document.addEventListener("submit", function(e) {
               var form = e.target;
-              if (!form || !form.action) return;
+              if (!form) return;
+              var rawAction = form.getAttribute("action") || ORIG_URL;
+              if (rawAction.includes("/browse?url=")) return;
+              e.preventDefault();
+              var absAction = new URL(rawAction, ORIG_URL).href;
               var method = (form.method || "GET").toUpperCase();
-              if (method === "GET" && !form.action.includes("/browse?url=")) {
-                e.preventDefault();
-                var fd = new FormData(form);
+              var fd = new FormData(form);
+              if (method === "GET") {
                 var params = new URLSearchParams(fd).toString();
-                var absAction = new URL(form.getAttribute("action") || "", ORIG_ORIGIN).href;
                 var target = absAction + (absAction.includes("?") ? "&" : "?") + params;
                 location.href = PROXY + encodeURIComponent(target);
+              } else {
+                form.action = PROXY + encodeURIComponent(absAction);
+                form.submit();
               }
             }, true);
           })();
