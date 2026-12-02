@@ -24,6 +24,7 @@ const crypto = require("crypto");
 
 const app = express();
 const DB_FILE = path.join(__dirname, "users.json");
+const GAMES_FILE = path.join(__dirname, "games.json");
 
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "4mb" }));
@@ -168,6 +169,70 @@ app.post("/api/sync", (req, res) => {
   if (typeof req.body.lightMode === "boolean") users[user].lightMode = req.body.lightMode;
   writeUsers(users);
   res.json({ ok: true });
+});
+
+// --- CDN-Backed Game Library Endpoint (Edit games.json on OCI anytime) ---
+const DEFAULT_CDN_GAMES = [
+  {
+    id: "2048",
+    title: "2048",
+    category: "Puzzle",
+    thumb: "https://cdn.jsdelivr.net/gh/gabrielecirulli/2048@master/meta/apple-touch-icon.png",
+    url: "https://gabrielecirulli.github.io/2048/",
+    direct: true
+  },
+  {
+    id: "hextris",
+    title: "Hextris",
+    category: "Arcade",
+    thumb: "https://cdn.jsdelivr.net/gh/Hextris/hextris@gh-pages/images/facebook-opengraph.png",
+    url: "https://hextris.io/",
+    direct: true
+  },
+  {
+    id: "astray",
+    title: "Astray 3D",
+    category: "Action",
+    thumb: "https://cdn.jsdelivr.net/gh/wwwtyro/Astray@master/img/ball.png",
+    url: "https://wwwtyro.github.io/Astray/",
+    direct: true
+  },
+  {
+    id: "clumsy-bird",
+    title: "Clumsy Bird",
+    category: "Arcade",
+    thumb: "https://cdn.jsdelivr.net/gh/ellisonleao/clumsy-bird@master/data/img/clumsy.png",
+    url: "https://ellisonleao.github.io/clumsy-bird/",
+    direct: true
+  },
+  {
+    id: "radius-raid",
+    title: "Radius Raid",
+    category: "Action",
+    thumb: "https://cdn.jsdelivr.net/gh/jackrugile/radius-raid-js13k@master/icon.png",
+    url: "https://jackrugile.github.io/radius-raid-js13k/",
+    direct: true
+  },
+  {
+    id: "tower-building",
+    title: "Tower Game",
+    category: "Arcade",
+    thumb: "https://cdn.jsdelivr.net/gh/iamkun/tower_game@master/assets/icon.png",
+    url: "https://iamkun.github.io/tower_game/",
+    direct: true
+  }
+];
+
+app.get("/api/games", (req, res) => {
+  try {
+    if (!fs.existsSync(GAMES_FILE)) {
+      fs.writeFileSync(GAMES_FILE, JSON.stringify(DEFAULT_CDN_GAMES, null, 2));
+    }
+    const list = JSON.parse(fs.readFileSync(GAMES_FILE, "utf8"));
+    res.json({ ok: true, games: Array.isArray(list) ? list : DEFAULT_CDN_GAMES });
+  } catch (e) {
+    res.json({ ok: true, games: DEFAULT_CDN_GAMES });
+  }
 });
 
 // --- Live Web Search API (DuckDuckGo Web Index -> Clean Utopia JSON) ---
@@ -391,7 +456,6 @@ app.all("/browse", async (req, res) => {
         `;
       }
 
-      // Rewrite static src & href attributes
       html = html.replace(
         /(<(?:script|link|img|source|iframe|video|audio)\b[^>]*?\b(?:src|href)=["'])([^"']+)(["'])/gi,
         (match, prefix, urlVal, quote) => {
@@ -409,7 +473,6 @@ app.all("/browse", async (req, res) => {
             var SPOOF_REF = ${JSON.stringify(spoofReferer)};
             var PROXY_HOST = ${JSON.stringify(proxyHost)};
 
-            // Notify Nova Browser parent shell of current page URL & title for tabs/history
             function notifyParent() {
               try {
                 if (window.parent && window.parent !== window) {
@@ -425,7 +488,6 @@ app.all("/browse", async (req, res) => {
             window.addEventListener("load", notifyParent);
             setTimeout(notifyParent, 400);
 
-            // Bypass game sitelocks checking document.referrer
             try {
               Object.defineProperty(document, "referrer", {
                 get: function() { return SPOOF_REF; }
@@ -451,7 +513,6 @@ app.all("/browse", async (req, res) => {
               return u;
             }
 
-            // Safe in-memory storage fallback
             try {
               var test = window.localStorage.length;
             } catch (e) {
@@ -466,7 +527,6 @@ app.all("/browse", async (req, res) => {
               try { Object.defineProperty(window, "sessionStorage", { value: fakeStorage }); } catch (err) {}
             }
 
-            // Stub ServiceWorker registration
             if (navigator.serviceWorker) {
               try {
                 navigator.serviceWorker.register = function() {
@@ -475,7 +535,6 @@ app.all("/browse", async (req, res) => {
               } catch (e) {}
             }
 
-            // Safe pushState / replaceState that updates parent address bar
             var origPush = history.pushState;
             var origReplace = history.replaceState;
             function safeStateUrl(u) {
@@ -500,7 +559,6 @@ app.all("/browse", async (req, res) => {
               } catch (e) {}
             };
 
-            // Intercept dynamic <script>, <link>, <img>, and <iframe> tags safely
             var origCreate = document.createElement;
             document.createElement = function(tag) {
               var el = origCreate.call(document, tag);
@@ -524,7 +582,6 @@ app.all("/browse", async (req, res) => {
               return el;
             };
 
-            // Route fetch() calls through proxy
             var origFetch = window.fetch;
             window.fetch = function(input, init) {
               if (typeof input === "string") {
@@ -535,14 +592,12 @@ app.all("/browse", async (req, res) => {
               return origFetch.call(this, input, init);
             };
 
-            // Route XHR calls through proxy
             var origOpen = XMLHttpRequest.prototype.open;
             XMLHttpRequest.prototype.open = function(method, url) {
               arguments[1] = toProxy(url);
               return origOpen.apply(this, arguments);
             };
 
-            // Keep clicked links inside proxy
             document.addEventListener("click", function(e) {
               var a = e.target.closest("a[href]");
               if (!a) return;
@@ -553,7 +608,6 @@ app.all("/browse", async (req, res) => {
               location.href = abs.includes("/browse?url=") ? abs : PROXY + encodeURIComponent(abs);
             }, true);
 
-            // Handle both GET and POST form submissions
             document.addEventListener("submit", function(e) {
               var form = e.target;
               if (!form) return;
@@ -583,7 +637,6 @@ app.all("/browse", async (req, res) => {
       return res.send(html);
     }
 
-    // Rewrite relative url(...) inside CSS files
     if (contentType.includes("text/css")) {
       let css = await response.text();
       css = css.replace(/url\((['"]?)([^'")]+)\1\)/gi, (m, q, u) => {
@@ -594,7 +647,6 @@ app.all("/browse", async (req, res) => {
       return res.send(cssBuf);
     }
 
-    // Cache binary/JS/JSON assets in RAM and serve immediately
     const buffer = Buffer.from(await response.arrayBuffer());
     if (req.method === "GET" && response.ok) {
       setCached(cacheKey, buffer, contentType);
