@@ -100,7 +100,7 @@ app.post("/api/sync", (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Ad-Blocking Web Proxy ---
+// --- Fast Ad-Blocking Web Proxy ---
 const AD_DOMAINS = [
   "doubleclick.net",
   "googlesyndication.com",
@@ -114,7 +114,9 @@ const AD_DOMAINS = [
   "amazon-adsystem.com",
   "mgid.com",
   "moatads.com",
-  "scorecardresearch.com"
+  "scorecardresearch.com",
+  "googletagmanager.com",
+  "google-analytics.com"
 ];
 
 app.get("/", (req, res) => {
@@ -130,12 +132,19 @@ app.get("/browse", async (req, res) => {
     return res.status(204).send("");
   }
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+
   try {
     const response = await fetch(targetUrl, {
+      signal: controller.signal,
       headers: {
-        "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9"
       }
     });
+    clearTimeout(timeout);
 
     const contentType = response.headers.get("content-type") || "text/html";
     res.setHeader("Content-Type", contentType);
@@ -144,16 +153,17 @@ app.get("/browse", async (req, res) => {
 
     if (contentType.includes("text/html")) {
       let html = await response.text();
+      const finalUrl = response.url || targetUrl;
 
       let adBlockPayload = "";
       if (blockAds) {
-        // Strip external ad scripts before sending HTML to the phone
+        // Strip external ad & analytics scripts before sending HTML to phone
         html = html.replace(
-          /<script[^>]+src=["'][^"']*(doubleclick|googlesyndication|adnxs|criteo|taboola|outbrain|pubmatic|amazon-adsystem|mgid)[^"']*["'][^>]*><\/script>/gi,
+          /<script[^>]+src=["'][^"']*(doubleclick|googlesyndication|googleadservices|googletagmanager|google-analytics|adnxs|criteo|taboola|outbrain|pubmatic|amazon-adsystem|mgid|moatads|scorecardresearch)[^"']*["'][^>]*><\/script>/gi,
           ""
         );
 
-        // Inject CSS + runtime observer to hide remaining ad slots & popups
+        // Zero-CPU CSS hiding + lightweight MutationObserver instead of polling setInterval
         adBlockPayload = `
           <style>
             iframe[src*="ads"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],
@@ -169,16 +179,22 @@ app.get("/browse", async (req, res) => {
           </style>
           <script>
             window.open = function() { return null; };
-            setInterval(function() {
-              document.querySelectorAll('ins.adsbygoogle,[id*="google_ads"],[id*="div-gpt-ad"],.taboola,.OUTBRAIN').forEach(function(el) {
-                el.style.setProperty('display', 'none', 'important');
-              });
-            }, 800);
+            new MutationObserver(function(muts) {
+              for (var i = 0; i < muts.length; i++) {
+                var nodes = muts[i].addedNodes;
+                for (var j = 0; j < nodes.length; j++) {
+                  var el = nodes[j];
+                  if (el.nodeType === 1 && el.matches && el.matches('ins.adsbygoogle,[id*="google_ads"],[id*="div-gpt-ad"],.taboola,.OUTBRAIN')) {
+                    el.remove();
+                  }
+                }
+              }
+            }).observe(document.documentElement, { childList: true, subtree: true });
           </script>
         `;
       }
 
-      const inject = `<base href="${targetUrl}">${adBlockPayload}`;
+      const inject = `<base href="${finalUrl}">${adBlockPayload}`;
       html = html.includes("<head>")
         ? html.replace("<head>", `<head>${inject}`)
         : inject + html;
@@ -189,7 +205,8 @@ app.get("/browse", async (req, res) => {
     const buffer = Buffer.from(await response.arrayBuffer());
     res.send(buffer);
   } catch (err) {
-    res.status(500).send("Could not load page: " + err.message);
+    clearTimeout(timeout);
+    res.status(504).send("Page took too long or failed to load: " + err.message);
   }
 });
 
