@@ -1,7 +1,11 @@
+const dns = require("dns");
+dns.setDefaultResultOrder("ipv4first");
+
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { Readable } = require("stream");
 
 const app = express();
 const DB_FILE = path.join(__dirname, "users.json");
@@ -40,14 +44,10 @@ function cleanUser(raw) {
 app.post("/api/signup", (req, res) => {
   const user = cleanUser(req.body.username);
   const pass = req.body.password;
-  if (!user || !pass) {
-    return res.status(400).json({ ok: false, error: "Username and password required." });
-  }
+  if (!user || !pass) return res.status(400).json({ ok: false, error: "Username and password required." });
 
   const users = readUsers();
-  if (users[user]) {
-    return res.status(409).json({ ok: false, error: "Username taken." });
-  }
+  if (users[user]) return res.status(409).json({ ok: false, error: "Username taken." });
 
   users[user] = {
     pass: hashPass(pass),
@@ -66,25 +66,14 @@ app.post("/api/signup", (req, res) => {
 app.post("/api/signin", (req, res) => {
   const user = cleanUser(req.body.username);
   const pass = req.body.password;
-  if (!user || !pass) {
-    return res.status(400).json({ ok: false, error: "Username and password required." });
-  }
+  if (!user || !pass) return res.status(400).json({ ok: false, error: "Username and password required." });
 
   const users = readUsers();
   const record = users[user];
-  if (!record) {
-    return res.status(404).json({ ok: false, error: "Account does not exist." });
-  }
-  if (record.pass !== hashPass(pass)) {
-    return res.status(401).json({ ok: false, error: "Wrong password." });
-  }
+  if (!record) return res.status(404).json({ ok: false, error: "Account does not exist." });
+  if (record.pass !== hashPass(pass)) return res.status(401).json({ ok: false, error: "Wrong password." });
 
-  res.json({
-    ok: true,
-    user,
-    lightMode: !!record.lightMode,
-    bookmarks: record.bookmarks || []
-  });
+  res.json({ ok: true, user, lightMode: !!record.lightMode, bookmarks: record.bookmarks || [] });
 });
 
 app.post("/api/sync", (req, res) => {
@@ -100,7 +89,7 @@ app.post("/api/sync", (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Fast Ad-Blocking Web Proxy ---
+// --- Fast IPv4 Streaming Ad-Blocking Proxy ---
 const AD_DOMAINS = [
   "doubleclick.net",
   "googlesyndication.com",
@@ -120,7 +109,7 @@ const AD_DOMAINS = [
 ];
 
 app.get("/", (req, res) => {
-  res.send("Mini Browser Proxy & Ad Blocker Running");
+  res.send("Nova Utopia Proxy Ready");
 });
 
 app.get("/browse", async (req, res) => {
@@ -133,7 +122,7 @@ app.get("/browse", async (req, res) => {
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9000);
+  const timeout = setTimeout(() => controller.abort(), 8000);
 
   try {
     const response = await fetch(targetUrl, {
@@ -154,16 +143,15 @@ app.get("/browse", async (req, res) => {
     if (contentType.includes("text/html")) {
       let html = await response.text();
       const finalUrl = response.url || targetUrl;
+      const proxyPrefix = `${req.protocol}://${req.get("host")}/browse?shield=${blockAds ? "1" : "0"}&url=`;
 
       let adBlockPayload = "";
       if (blockAds) {
-        // Strip external ad & analytics scripts before sending HTML to phone
         html = html.replace(
           /<script[^>]+src=["'][^"']*(doubleclick|googlesyndication|googleadservices|googletagmanager|google-analytics|adnxs|criteo|taboola|outbrain|pubmatic|amazon-adsystem|mgid|moatads|scorecardresearch)[^"']*["'][^>]*><\/script>/gi,
           ""
         );
 
-        // Zero-CPU CSS hiding + lightweight MutationObserver instead of polling setInterval
         adBlockPayload = `
           <style>
             iframe[src*="ads"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],
@@ -177,36 +165,43 @@ app.get("/browse", async (req, res) => {
               pointer-events: none !important;
             }
           </style>
-          <script>
-            window.open = function() { return null; };
-            new MutationObserver(function(muts) {
-              for (var i = 0; i < muts.length; i++) {
-                var nodes = muts[i].addedNodes;
-                for (var j = 0; j < nodes.length; j++) {
-                  var el = nodes[j];
-                  if (el.nodeType === 1 && el.matches && el.matches('ins.adsbygoogle,[id*="google_ads"],[id*="div-gpt-ad"],.taboola,.OUTBRAIN')) {
-                    el.remove();
-                  }
-                }
-              }
-            }).observe(document.documentElement, { childList: true, subtree: true });
-          </script>
         `;
       }
 
-      const inject = `<base href="${finalUrl}">${adBlockPayload}`;
+      // Keep clicked links inside the fast proxy instead of breaking out
+      const linkInterceptor = `
+        <base href="${finalUrl}">
+        ${adBlockPayload}
+        <script>
+          window.open = function() { return null; };
+          document.addEventListener("click", function(e) {
+            var a = e.target.closest("a[href]");
+            if (!a) return;
+            var href = a.href;
+            if (href && (href.startsWith("http://") || href.startsWith("https://")) && !href.includes("/browse?url=")) {
+              e.preventDefault();
+              location.href = ${JSON.stringify(proxyPrefix)} + encodeURIComponent(href);
+            }
+          }, true);
+        </script>
+      `;
+
       html = html.includes("<head>")
-        ? html.replace("<head>", `<head>${inject}`)
-        : inject + html;
+        ? html.replace("<head>", `<head>${linkInterceptor}`)
+        : linkInterceptor + html;
 
       return res.send(html);
     }
 
-    const buffer = Buffer.from(await response.arrayBuffer());
-    res.send(buffer);
+    // Stream images, CSS, and fonts immediately without buffering
+    if (response.body) {
+      Readable.fromWeb(response.body).pipe(res);
+    } else {
+      res.end();
+    }
   } catch (err) {
     clearTimeout(timeout);
-    res.status(504).send("Page took too long or failed to load: " + err.message);
+    res.status(504).send("Page timed out or failed: " + err.message);
   }
 });
 
