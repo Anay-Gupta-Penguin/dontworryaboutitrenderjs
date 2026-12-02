@@ -10,6 +10,7 @@ const { Readable } = require("stream");
 const app = express();
 const DB_FILE = path.join(__dirname, "users.json");
 
+app.set("trust proxy", 1);
 app.use(express.json());
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -89,7 +90,7 @@ app.post("/api/sync", (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Fast IPv4 Streaming Ad-Blocking Proxy ---
+// --- Fast IPv4 Streaming Ad-Blocking Proxy with SPA Fetch/XHR Interception ---
 const AD_DOMAINS = [
   "doubleclick.net",
   "googlesyndication.com",
@@ -112,7 +113,7 @@ app.get("/", (req, res) => {
   res.send("Nova Utopia Proxy Ready");
 });
 
-app.get("/browse", async (req, res) => {
+app.all("/browse", async (req, res) => {
   const targetUrl = req.query.url;
   const blockAds = req.query.shield !== "0";
   if (!targetUrl) return res.status(400).send("Missing ?url=");
@@ -122,17 +123,25 @@ app.get("/browse", async (req, res) => {
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 9000);
 
   try {
-    const response = await fetch(targetUrl, {
+    const fetchOptions = {
+      method: req.method,
       signal: controller.signal,
       headers: {
         "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept": req.headers["accept"] || "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9"
       }
-    });
+    };
+
+    if (req.method !== "GET" && req.method !== "HEAD" && req.body && Object.keys(req.body).length > 0) {
+      fetchOptions.headers["Content-Type"] = req.headers["content-type"] || "application/json";
+      fetchOptions.body = JSON.stringify(req.body);
+    }
+
+    const response = await fetch(targetUrl, fetchOptions);
     clearTimeout(timeout);
 
     const contentType = response.headers.get("content-type") || "text/html";
@@ -143,7 +152,9 @@ app.get("/browse", async (req, res) => {
     if (contentType.includes("text/html")) {
       let html = await response.text();
       const finalUrl = response.url || targetUrl;
-      const proxyPrefix = `${req.protocol}://${req.get("host")}/browse?shield=${blockAds ? "1" : "0"}&url=`;
+      const parsedOrigin = new URL(finalUrl).origin;
+      const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
+      const proxyPrefix = `${proto}://${req.get("host")}/browse?shield=${blockAds ? "1" : "0"}&url=`;
 
       let adBlockPayload = "";
       if (blockAds) {
@@ -168,21 +179,56 @@ app.get("/browse", async (req, res) => {
         `;
       }
 
-      // Keep clicked links inside the fast proxy instead of breaking out
       const linkInterceptor = `
         <base href="${finalUrl}">
         ${adBlockPayload}
         <script>
-          window.open = function() { return null; };
-          document.addEventListener("click", function(e) {
-            var a = e.target.closest("a[href]");
-            if (!a) return;
-            var href = a.href;
-            if (href && (href.startsWith("http://") || href.startsWith("https://")) && !href.includes("/browse?url=")) {
-              e.preventDefault();
-              location.href = ${JSON.stringify(proxyPrefix)} + encodeURIComponent(href);
+          (function() {
+            var PROXY = ${JSON.stringify(proxyPrefix)};
+            var ORIG_ORIGIN = ${JSON.stringify(parsedOrigin)};
+            window.open = function() { return null; };
+
+            function toProxy(u) {
+              try {
+                if (!u || typeof u !== "string") return u;
+                if (u.startsWith("data:") || u.startsWith("blob:") || u.startsWith("javascript:")) return u;
+                var abs = new URL(u, ORIG_ORIGIN).href;
+                if (abs.startsWith("http") && !abs.includes("/browse?url=")) {
+                  return PROXY + encodeURIComponent(abs);
+                }
+              } catch (e) {}
+              return u;
             }
-          }, true);
+
+            // Route SPA background fetch() API calls through proxy to bypass CORS
+            var origFetch = window.fetch;
+            window.fetch = function(input, init) {
+              if (typeof input === "string") {
+                input = toProxy(input);
+              } else if (input && input.url) {
+                input = new Request(toProxy(input.url), input);
+              }
+              return origFetch.call(this, input, init);
+            };
+
+            // Route XMLHttpRequest calls through proxy
+            var origOpen = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function(method, url) {
+              arguments[1] = toProxy(url);
+              return origOpen.apply(this, arguments);
+            };
+
+            // Keep clicked links inside proxy
+            document.addEventListener("click", function(e) {
+              var a = e.target.closest("a[href]");
+              if (!a) return;
+              var href = a.href;
+              if (href && (href.startsWith("http://") || href.startsWith("https://")) && !href.includes("/browse?url=")) {
+                e.preventDefault();
+                location.href = PROXY + encodeURIComponent(href);
+              }
+            }, true);
+          })();
         </script>
       `;
 
@@ -193,7 +239,7 @@ app.get("/browse", async (req, res) => {
       return res.send(html);
     }
 
-    // Stream images, CSS, and fonts immediately without buffering
+    // Stream images, CSS, JSON, and fonts immediately without buffering
     if (response.body) {
       Readable.fromWeb(response.body).pipe(res);
     } else {
