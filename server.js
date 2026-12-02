@@ -50,8 +50,9 @@ app.post("/api/signup", (req, res) => {
   const users = readUsers();
   if (users[user]) return res.status(409).json({ ok: false, error: "Username taken." });
 
+  const hashed = hashPass(pass);
   users[user] = {
-    pass: hashPass(pass),
+    pass: hashed,
     lightMode: false,
     bookmarks: [
       { title: "Wikipedia", url: "https://en.m.wikipedia.org" },
@@ -61,7 +62,7 @@ app.post("/api/signup", (req, res) => {
     ]
   };
   writeUsers(users);
-  res.json({ ok: true, user, lightMode: false, bookmarks: users[user].bookmarks });
+  res.json({ ok: true, user, token: hashed, lightMode: false, bookmarks: users[user].bookmarks });
 });
 
 app.post("/api/signin", (req, res) => {
@@ -74,7 +75,31 @@ app.post("/api/signin", (req, res) => {
   if (!record) return res.status(404).json({ ok: false, error: "Account does not exist." });
   if (record.pass !== hashPass(pass)) return res.status(401).json({ ok: false, error: "Wrong password." });
 
-  res.json({ ok: true, user, lightMode: !!record.lightMode, bookmarks: record.bookmarks || [] });
+  res.json({
+    ok: true,
+    user,
+    token: record.pass,
+    lightMode: !!record.lightMode,
+    bookmarks: record.bookmarks || []
+  });
+});
+
+app.post("/api/session", (req, res) => {
+  const user = cleanUser(req.body.username);
+  const token = String(req.body.token || "");
+  if (!user || !token) return res.status(400).json({ ok: false });
+
+  const users = readUsers();
+  const record = users[user];
+  if (!record || record.pass !== token) return res.status(401).json({ ok: false });
+
+  res.json({
+    ok: true,
+    user,
+    token: record.pass,
+    lightMode: !!record.lightMode,
+    bookmarks: record.bookmarks || []
+  });
 });
 
 app.post("/api/sync", (req, res) => {
