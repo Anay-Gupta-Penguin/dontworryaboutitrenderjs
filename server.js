@@ -1,17 +1,32 @@
+const cluster = require("cluster");
+const os = require("os");
 const dns = require("dns");
 dns.setDefaultResultOrder("ipv4first");
+
+const numCPUs = os.cpus().length;
+
+if (cluster.isPrimary) {
+  console.log(`Nova Utopia Primary PID ${process.pid} spawning ${numCPUs} Ampere worker cores...`);
+  for (let i = 0; i < numCPUs; i++) {
+    cluster.fork();
+  }
+  cluster.on("exit", (worker) => {
+    console.log(`Worker ${worker.process.pid} died, respawning...`);
+    cluster.fork();
+  });
+  return;
+}
 
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { Readable } = require("stream");
 
 const app = express();
 const DB_FILE = path.join(__dirname, "users.json");
 
 app.set("trust proxy", 1);
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -20,7 +35,45 @@ app.use((req, res, next) => {
   next();
 });
 
-// --- Server-Side User & Bookmark Storage ---
+// --- Per-Worker In-Memory LRU Asset Cache (Total ~2 GB across workers) ---
+const MAX_CACHE_BYTES = Math.floor((2 * 1024 * 1024 * 1024) / Math.max(1, numCPUs));
+const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const assetCache = new Map();
+let currentCacheBytes = 0;
+
+function getCached(key) {
+  const entry = assetCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expires) {
+    currentCacheBytes -= entry.size;
+    assetCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  assetCache.delete(key);
+  assetCache.set(key, entry);
+  return entry;
+}
+
+function setCached(key, buffer, contentType) {
+  const size = buffer.length;
+  if (size > 15 * 1024 * 1024) return; // Skip single files > 15MB
+  while (currentCacheBytes + size > MAX_CACHE_BYTES && assetCache.size > 0) {
+    const oldestKey = assetCache.keys().next().value;
+    const oldest = assetCache.get(oldestKey);
+    currentCacheBytes -= oldest.size;
+    assetCache.delete(oldestKey);
+  }
+  assetCache.set(key, {
+    buffer,
+    contentType,
+    size,
+    expires: Date.now() + CACHE_TTL_MS
+  });
+  currentCacheBytes += size;
+}
+
+// --- Server-Side User & Bookmark Storage (Atomic Writes) ---
 function readUsers() {
   try {
     if (!fs.existsSync(DB_FILE)) return {};
@@ -31,7 +84,9 @@ function readUsers() {
 }
 
 function writeUsers(data) {
-  fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2));
+  const tmp = DB_FILE + "." + process.pid + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.renameSync(tmp, DB_FILE);
 }
 
 function hashPass(pass) {
@@ -115,7 +170,7 @@ app.post("/api/sync", (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Fast IPv4 Streaming Ad-Blocking Proxy with Storage Shim & SPA Fetch/XHR Interception ---
+// --- Multi-Core RAM-Cached Ad-Blocking Proxy with Full Asset Rewriting ---
 const AD_DOMAINS = [
   "doubleclick.net",
   "googlesyndication.com",
@@ -134,8 +189,29 @@ const AD_DOMAINS = [
   "google-analytics.com"
 ];
 
+function resolveAndProxy(rawUrl, baseUrl, proxyPrefix) {
+  if (!rawUrl) return rawUrl;
+  const trimmed = rawUrl.trim();
+  if (
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("blob:") ||
+    trimmed.startsWith("javascript:") ||
+    trimmed.startsWith("#") ||
+    trimmed.includes("/browse?url=")
+  ) {
+    return rawUrl;
+  }
+  try {
+    const abs = new URL(trimmed, baseUrl).href;
+    if (abs.startsWith("http://") || abs.startsWith("https://")) {
+      return proxyPrefix + encodeURIComponent(abs);
+    }
+  } catch (e) {}
+  return rawUrl;
+}
+
 app.get("/", (req, res) => {
-  res.send("Nova Utopia Proxy Ready");
+  res.send(`Nova Utopia Cluster Worker ${process.pid} Ready (RAM Cache: ${(currentCacheBytes / 1024 / 1024).toFixed(1)} MB)`);
 });
 
 app.all("/browse", async (req, res) => {
@@ -147,6 +223,17 @@ app.all("/browse", async (req, res) => {
     return res.status(204).send("");
   }
 
+  // Serve cached GET assets directly from RAM in <5ms
+  const cacheKey = `${blockAds ? "1" : "0"}:${targetUrl}`;
+  if (req.method === "GET") {
+    const hit = getCached(cacheKey);
+    if (hit) {
+      res.setHeader("Content-Type", hit.contentType);
+      res.setHeader("X-Nova-Cache", "HIT");
+      return res.send(hit.buffer);
+    }
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 9000);
 
@@ -156,7 +243,7 @@ app.all("/browse", async (req, res) => {
       signal: controller.signal,
       headers: {
         "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
-        "Accept": req.headers["accept"] || "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept": req.headers["accept"] || "*/*",
         "Accept-Language": "en-US,en;q=0.9"
       }
     };
@@ -174,12 +261,13 @@ app.all("/browse", async (req, res) => {
     res.removeHeader("X-Frame-Options");
     res.removeHeader("Content-Security-Policy");
 
+    const finalUrl = response.url || targetUrl;
+    const parsedOrigin = new URL(finalUrl).origin;
+    const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
+    const proxyPrefix = `${proto}://${req.get("host")}/browse?shield=${blockAds ? "1" : "0"}&url=`;
+
     if (contentType.includes("text/html")) {
       let html = await response.text();
-      const finalUrl = response.url || targetUrl;
-      const parsedOrigin = new URL(finalUrl).origin;
-      const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
-      const proxyPrefix = `${proto}://${req.get("host")}/browse?shield=${blockAds ? "1" : "0"}&url=`;
 
       let adBlockPayload = "";
       if (blockAds) {
@@ -204,12 +292,20 @@ app.all("/browse", async (req, res) => {
         `;
       }
 
-      const linkInterceptor = `
+      // Rewrite <script src>, <link href>, and <img src> so Next.js/React bundles load same-origin from RAM cache
+      html = html.replace(
+        /(<(?:script|link|img|source)\b[^>]*?\b(?:src|href)=["'])([^"']+)(["'])/gi,
+        (match, prefix, urlVal, quote) => {
+          return prefix + resolveAndProxy(urlVal, finalUrl, proxyPrefix) + quote;
+        }
+      );
+
+      const runtimeShim = `
         <base href="${finalUrl}">
         ${adBlockPayload}
         <script>
           (function() {
-            // Prevent React/Next.js crashes when storage is restricted in iframes
+            // 1. Safe in-memory storage fallback so React/Next.js never crashes
             try {
               var test = window.localStorage.length;
             } catch (e) {
@@ -240,7 +336,28 @@ app.all("/browse", async (req, res) => {
               return u;
             }
 
-            // Route SPA background fetch() API calls through proxy to bypass CORS
+            // 2. Intercept dynamic <script> & <link> tags created by Next.js/Webpack routers
+            var origCreate = document.createElement;
+            document.createElement = function(tag) {
+              var el = origCreate.call(document, tag);
+              var lower = String(tag).toLowerCase();
+              if (lower === "script" || lower === "link" || lower === "img") {
+                var desc = Object.getOwnPropertyDescriptor(
+                  lower === "link" ? HTMLLinkElement.prototype :
+                  lower === "script" ? HTMLScriptElement.prototype : HTMLImageElement.prototype,
+                  lower === "link" ? "href" : "src"
+                );
+                if (desc && desc.set) {
+                  Object.defineProperty(el, lower === "link" ? "href" : "src", {
+                    get: desc.get,
+                    set: function(val) { desc.set.call(this, toProxy(val)); }
+                  });
+                }
+              }
+              return el;
+            };
+
+            // 3. Route SPA fetch() calls through RAM-cached proxy
             var origFetch = window.fetch;
             window.fetch = function(input, init) {
               if (typeof input === "string") {
@@ -251,14 +368,14 @@ app.all("/browse", async (req, res) => {
               return origFetch.call(this, input, init);
             };
 
-            // Route XMLHttpRequest calls through proxy
+            // 4. Route XHR calls through RAM-cached proxy
             var origOpen = XMLHttpRequest.prototype.open;
             XMLHttpRequest.prototype.open = function(method, url) {
               arguments[1] = toProxy(url);
               return origOpen.apply(this, arguments);
             };
 
-            // Keep clicked links inside proxy
+            // 5. Keep clicked links inside proxy
             document.addEventListener("click", function(e) {
               var a = e.target.closest("a[href]");
               if (!a) return;
@@ -273,23 +390,35 @@ app.all("/browse", async (req, res) => {
       `;
 
       html = html.includes("<head>")
-        ? html.replace("<head>", `<head>${linkInterceptor}`)
-        : linkInterceptor + html;
+        ? html.replace("<head>", `<head>${runtimeShim}`)
+        : runtimeShim + html;
 
       return res.send(html);
     }
 
-    // Stream images, CSS, JSON, and fonts immediately without buffering
-    if (response.body) {
-      Readable.fromWeb(response.body).pipe(res);
-    } else {
-      res.end();
+    // Rewrite relative url(...) inside CSS files so fonts & background images stay proxied
+    if (contentType.includes("text/css")) {
+      let css = await response.text();
+      css = css.replace(/url\((['"]?)([^'")]+)\1\)/gi, (m, q, u) => {
+        return `url(${q}${resolveAndProxy(u, finalUrl, proxyPrefix)}${q})`;
+      });
+      const cssBuf = Buffer.from(css, "utf8");
+      if (req.method === "GET") setCached(cacheKey, cssBuf, contentType);
+      return res.send(cssBuf);
     }
+
+    // Cache binary/JS/JSON assets in RAM and serve immediately
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (req.method === "GET" && response.ok) {
+      setCached(cacheKey, buffer, contentType);
+    }
+    res.setHeader("X-Nova-Cache", "MISS");
+    res.send(buffer);
   } catch (err) {
     clearTimeout(timeout);
     res.status(504).send("Page timed out or failed: " + err.message);
   }
 });
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log("Proxy running on port " + PORT));
+const PORT = process.env.PORT || 3010;
+app.listen(PORT, () => console.log(`Worker ${process.pid} listening on port ${PORT}`));
