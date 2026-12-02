@@ -169,7 +169,7 @@ app.post("/api/sync", (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Multi-Core RAM-Cached Ad-Blocking Proxy with Full SPA & History Protection ---
+// --- Multi-Core RAM-Cached Ad-Blocking Proxy with Clean Next.js/SPA Support ---
 const AD_DOMAINS = [
   "doubleclick.net",
   "googlesyndication.com",
@@ -185,10 +185,19 @@ const AD_DOMAINS = [
   "moatads.com",
   "scorecardresearch.com",
   "googletagmanager.com",
-  "google-analytics.com"
+  "google-analytics.com",
+  "privacy-mgmt.com",
+  "adsrvr.org",
+  "timeprince.com",
+  "succeedscene.com"
 ];
 
-function resolveAndProxy(rawUrl, baseUrl, proxyPrefix) {
+function isBlockedAd(urlStr) {
+  const lower = String(urlStr || "").toLowerCase();
+  return AD_DOMAINS.some(d => lower.includes(d));
+}
+
+function resolveAndProxy(rawUrl, baseUrl, proxyPrefix, proxyHost) {
   if (!rawUrl) return rawUrl;
   const trimmed = rawUrl.trim();
   if (
@@ -202,6 +211,7 @@ function resolveAndProxy(rawUrl, baseUrl, proxyPrefix) {
   }
   try {
     const abs = new URL(trimmed, baseUrl).href;
+    if (proxyHost && abs.includes(proxyHost)) return rawUrl;
     if (abs.startsWith("http://") || abs.startsWith("https://")) {
       return proxyPrefix + encodeURIComponent(abs);
     }
@@ -218,8 +228,8 @@ app.all("/browse", async (req, res) => {
   const blockAds = req.query.shield !== "0";
   if (!targetUrl) return res.status(400).send("Missing ?url=");
 
-  if (blockAds && AD_DOMAINS.some(d => targetUrl.toLowerCase().includes(d))) {
-    return res.status(204).send("");
+  if (blockAds && isBlockedAd(targetUrl)) {
+    return res.status(200).set("Content-Type", "application/javascript").send("/* blocked */");
   }
 
   const cacheKey = `${blockAds ? "1" : "0"}:${targetUrl}`;
@@ -261,8 +271,9 @@ app.all("/browse", async (req, res) => {
 
     const finalUrl = response.url || targetUrl;
     const parsedOrigin = new URL(finalUrl).origin;
+    const proxyHost = req.get("host");
     const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
-    const proxyPrefix = `${proto}://${req.get("host")}/browse?shield=${blockAds ? "1" : "0"}&url=`;
+    const proxyPrefix = `${proto}://${proxyHost}/browse?shield=${blockAds ? "1" : "0"}&url=`;
 
     if (contentType.includes("text/html")) {
       let html = await response.text();
@@ -270,7 +281,7 @@ app.all("/browse", async (req, res) => {
       let adBlockPayload = "";
       if (blockAds) {
         html = html.replace(
-          /<script[^>]+src=["'][^"']*(doubleclick|googlesyndication|googleadservices|googletagmanager|google-analytics|adnxs|criteo|taboola|outbrain|pubmatic|amazon-adsystem|mgid|moatads|scorecardresearch)[^"']*["'][^>]*><\/script>/gi,
+          /<(?:script|link)[^>]+(?:src|href)=["'][^"']*(doubleclick|googlesyndication|googleadservices|googletagmanager|google-analytics|adnxs|criteo|taboola|outbrain|pubmatic|amazon-adsystem|mgid|moatads|scorecardresearch|privacy-mgmt|adsrvr|timeprince|succeedscene)[^"']*["'][^>]*>(?:<\/script>)?/gi,
           ""
         );
 
@@ -290,36 +301,38 @@ app.all("/browse", async (req, res) => {
         `;
       }
 
-      // Rewrite <script src>, <link href>, <img src>, <source src>, and <iframe src>
+      // Rewrite <script src>, <link href>, <img src>, <source src>, and <iframe src> without <base>
       html = html.replace(
         /(<(?:script|link|img|source|iframe)\b[^>]*?\b(?:src|href)=["'])([^"']+)(["'])/gi,
         (match, prefix, urlVal, quote) => {
-          return prefix + resolveAndProxy(urlVal, finalUrl, proxyPrefix) + quote;
+          return prefix + resolveAndProxy(urlVal, finalUrl, proxyPrefix, proxyHost) + quote;
         }
       );
 
       const runtimeShim = `
-        <base href="${finalUrl}">
         ${adBlockPayload}
         <script>
           (function() {
             var PROXY = ${JSON.stringify(proxyPrefix)};
             var ORIG_ORIGIN = ${JSON.stringify(parsedOrigin)};
+            var PROXY_HOST = ${JSON.stringify(proxyHost)};
             window.open = function() { return null; };
 
             function toProxy(u) {
               try {
                 if (!u || typeof u !== "string") return u;
                 if (u.startsWith("data:") || u.startsWith("blob:") || u.startsWith("javascript:") || u.startsWith("#")) return u;
+                if (u.includes("/browse?url=")) return u;
                 var abs = new URL(u, ORIG_ORIGIN).href;
-                if (abs.startsWith("http") && !abs.includes("/browse?url=")) {
+                if (PROXY_HOST && abs.includes(PROXY_HOST)) return u;
+                if (abs.startsWith("http://") || abs.startsWith("https://")) {
                   return PROXY + encodeURIComponent(abs);
                 }
               } catch (e) {}
               return u;
             }
 
-            // 1. Safe in-memory storage fallback so React/Next.js/WebGL games never crash
+            // 1. Safe in-memory storage fallback
             try {
               var test = window.localStorage.length;
             } catch (e) {
@@ -334,7 +347,16 @@ app.all("/browse", async (req, res) => {
               try { Object.defineProperty(window, "sessionStorage", { value: fakeStorage }); } catch (err) {}
             }
 
-            // 2. Fix Next.js & SPA Router "DOMException: The operation is insecure" on pushState/replaceState
+            // 2. Stub ServiceWorker registration so cross-origin SPAs don't log errors
+            if (navigator.serviceWorker) {
+              try {
+                navigator.serviceWorker.register = function() {
+                  return Promise.resolve({ scope: "/" });
+                };
+              } catch (e) {}
+            }
+
+            // 3. Fix Next.js & SPA Router pushState/replaceState
             var origPush = history.pushState;
             var origReplace = history.replaceState;
             function safeStateUrl(u) {
@@ -357,7 +379,7 @@ app.all("/browse", async (req, res) => {
               } catch (e) {}
             };
 
-            // 3. Intercept dynamic <script>, <link>, <img>, and <iframe> tags created by Next.js/Webpack
+            // 4. Intercept dynamic <script>, <link>, <img>, and <iframe> tags
             var origCreate = document.createElement;
             document.createElement = function(tag) {
               var el = origCreate.call(document, tag);
@@ -379,7 +401,7 @@ app.all("/browse", async (req, res) => {
               return el;
             };
 
-            // 4. Route SPA fetch() calls through RAM-cached proxy
+            // 5. Route SPA fetch() calls through RAM-cached proxy
             var origFetch = window.fetch;
             window.fetch = function(input, init) {
               if (typeof input === "string") {
@@ -390,22 +412,22 @@ app.all("/browse", async (req, res) => {
               return origFetch.call(this, input, init);
             };
 
-            // 5. Route XHR calls through RAM-cached proxy
+            // 6. Route XHR calls through RAM-cached proxy
             var origOpen = XMLHttpRequest.prototype.open;
             XMLHttpRequest.prototype.open = function(method, url) {
               arguments[1] = toProxy(url);
               return origOpen.apply(this, arguments);
             };
 
-            // 6. Keep clicked links and form submissions inside proxy
+            // 7. Keep clicked links and GET form submissions inside proxy
             document.addEventListener("click", function(e) {
               var a = e.target.closest("a[href]");
               if (!a) return;
-              var href = a.href;
-              if (href && (href.startsWith("http://") || href.startsWith("https://")) && !href.includes("/browse?url=")) {
-                e.preventDefault();
-                location.href = PROXY + encodeURIComponent(href);
-              }
+              var rawHref = a.getAttribute("href");
+              if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) return;
+              e.preventDefault();
+              var abs = new URL(rawHref, ORIG_ORIGIN).href;
+              location.href = abs.includes("/browse?url=") ? abs : PROXY + encodeURIComponent(abs);
             }, true);
 
             document.addEventListener("submit", function(e) {
@@ -416,7 +438,8 @@ app.all("/browse", async (req, res) => {
                 e.preventDefault();
                 var fd = new FormData(form);
                 var params = new URLSearchParams(fd).toString();
-                var target = form.action + (form.action.includes("?") ? "&" : "?") + params;
+                var absAction = new URL(form.getAttribute("action") || "", ORIG_ORIGIN).href;
+                var target = absAction + (absAction.includes("?") ? "&" : "?") + params;
                 location.href = PROXY + encodeURIComponent(target);
               }
             }, true);
@@ -431,11 +454,11 @@ app.all("/browse", async (req, res) => {
       return res.send(html);
     }
 
-    // Rewrite relative url(...) inside CSS files so fonts & background images stay proxied
+    // Rewrite relative url(...) inside CSS files
     if (contentType.includes("text/css")) {
       let css = await response.text();
       css = css.replace(/url\((['"]?)([^'")]+)\1\)/gi, (m, q, u) => {
-        return `url(${q}${resolveAndProxy(u, finalUrl, proxyPrefix)}${q})`;
+        return `url(${q}${resolveAndProxy(u, finalUrl, proxyPrefix, proxyHost)}${q})`;
       });
       const cssBuf = Buffer.from(css, "utf8");
       if (req.method === "GET") setCached(cacheKey, cssBuf, contentType);
