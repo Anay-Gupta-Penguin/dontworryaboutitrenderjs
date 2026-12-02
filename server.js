@@ -1,12 +1,106 @@
 const express = require("express");
-const app = express();
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
 
+const app = express();
+const DB_FILE = path.join(__dirname, "users.json");
+
+app.use(express.json());
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  if (req.method === "OPTIONS") return res.sendStatus(200);
   next();
 });
 
-// Known ad & tracker domains to block on the server
+// --- Server-Side User & Bookmark Storage ---
+function readUsers() {
+  try {
+    if (!fs.existsSync(DB_FILE)) return {};
+    return JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeUsers(data) {
+  fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2));
+}
+
+function hashPass(pass) {
+  return crypto.createHash("sha256").update(String(pass)).digest("hex");
+}
+
+function cleanUser(raw) {
+  return String(raw || "").trim().toLowerCase().replace(/\s+/g, "");
+}
+
+app.post("/api/signup", (req, res) => {
+  const user = cleanUser(req.body.username);
+  const pass = req.body.password;
+  if (!user || !pass) {
+    return res.status(400).json({ ok: false, error: "Username and password required." });
+  }
+
+  const users = readUsers();
+  if (users[user]) {
+    return res.status(409).json({ ok: false, error: "Username taken." });
+  }
+
+  users[user] = {
+    pass: hashPass(pass),
+    lightMode: false,
+    bookmarks: [
+      { title: "Wikipedia", url: "https://en.m.wikipedia.org" },
+      { title: "DuckDuckGo", url: "https://html.duckduckgo.com/html/" },
+      { title: "Archive.org", url: "https://archive.org" },
+      { title: "Hacker News", url: "https://news.ycombinator.com" }
+    ]
+  };
+  writeUsers(users);
+  res.json({ ok: true, user, lightMode: false, bookmarks: users[user].bookmarks });
+});
+
+app.post("/api/signin", (req, res) => {
+  const user = cleanUser(req.body.username);
+  const pass = req.body.password;
+  if (!user || !pass) {
+    return res.status(400).json({ ok: false, error: "Username and password required." });
+  }
+
+  const users = readUsers();
+  const record = users[user];
+  if (!record) {
+    return res.status(404).json({ ok: false, error: "Account does not exist." });
+  }
+  if (record.pass !== hashPass(pass)) {
+    return res.status(401).json({ ok: false, error: "Wrong password." });
+  }
+
+  res.json({
+    ok: true,
+    user,
+    lightMode: !!record.lightMode,
+    bookmarks: record.bookmarks || []
+  });
+});
+
+app.post("/api/sync", (req, res) => {
+  const user = cleanUser(req.body.username);
+  if (!user || user === "guest") return res.json({ ok: true });
+
+  const users = readUsers();
+  if (!users[user]) return res.status(404).json({ ok: false });
+
+  if (Array.isArray(req.body.bookmarks)) users[user].bookmarks = req.body.bookmarks;
+  if (typeof req.body.lightMode === "boolean") users[user].lightMode = req.body.lightMode;
+  writeUsers(users);
+  res.json({ ok: true });
+});
+
+// --- Ad-Blocking Web Proxy ---
 const AD_DOMAINS = [
   "doubleclick.net",
   "googlesyndication.com",
