@@ -73,7 +73,7 @@ function setCached(key, buffer, contentType) {
   currentCacheBytes += size;
 }
 
-// --- Server-Side User & Bookmark Storage ---
+// --- Server-Side User & Bookmark Storage (Atomic Writes) ---
 function readUsers() {
   try {
     if (!fs.existsSync(DB_FILE)) return {};
@@ -170,6 +170,76 @@ app.post("/api/sync", (req, res) => {
   res.json({ ok: true });
 });
 
+// --- Live Web Search API (DuckDuckGo Web Index -> Clean Utopia JSON) ---
+app.get("/api/search", async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  if (!q) return res.status(400).json({ ok: false, results: [] });
+
+  const cacheKey = "search:" + q.toLowerCase();
+  const hit = getCached(cacheKey);
+  if (hit) {
+    res.setHeader("Content-Type", "application/json");
+    return res.send(hit.buffer);
+  }
+
+  try {
+    const ddgRes = await fetch("https://html.duckduckgo.com/html/", {
+      method: "POST",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept-Language": "en-US,en;q=0.9"
+      },
+      body: new URLSearchParams({ q }).toString()
+    });
+
+    const html = await ddgRes.text();
+    const results = [];
+    const blocks = html.split(/class="result\s+results_links/i).slice(1);
+
+    const decodeEntities = (str) =>
+      String(str || "")
+        .replace(/<[^>]*>/g, "")
+        .replace(/&quot;/g, '"')
+        .replace(/&#039;|&#39;|&apos;/g, "'")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    for (const block of blocks) {
+      const linkMatch = block.match(/class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+      const snipMatch = block.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/i) ||
+                        block.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/div>/i);
+
+      if (!linkMatch) continue;
+      let rawHref = linkMatch[1];
+      if (rawHref.includes("uddg=")) {
+        try {
+          const parsed = new URL(rawHref, "https://html.duckduckgo.com");
+          rawHref = decodeURIComponent(parsed.searchParams.get("uddg") || rawHref);
+        } catch (e) {}
+      }
+      if (!rawHref.startsWith("http") || rawHref.includes("duckduckgo.com/y.js")) continue;
+
+      results.push({
+        title: decodeEntities(linkMatch[2]),
+        url: rawHref,
+        snippet: decodeEntities(snipMatch ? snipMatch[1] : "")
+      });
+      if (results.length >= 15) break;
+    }
+
+    const payload = Buffer.from(JSON.stringify({ ok: true, results }), "utf8");
+    setCached(cacheKey, payload, "application/json");
+    res.setHeader("Content-Type", "application/json");
+    res.send(payload);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message, results: [] });
+  }
+});
+
 // --- Multi-Core RAM-Cached Proxy with Sitelock Bypass & Full Web Support ---
 const AD_DOMAINS = [
   "doubleclick.net",
@@ -250,7 +320,6 @@ app.all("/browse", async (req, res) => {
 
   try {
     const parsedTarget = new URL(targetUrl);
-    // Spoof Referer/Origin so game sitelocks (e.g., CrazyGames nested builds) see their own domain
     let spoofReferer = parsedTarget.origin + "/";
     if (parsedTarget.hostname.includes("crazygames.com")) {
       spoofReferer = "https://www.crazygames.com/";
@@ -322,7 +391,7 @@ app.all("/browse", async (req, res) => {
         `;
       }
 
-      // Rewrite static src / href / action attributes
+      // Rewrite static src & href attributes
       html = html.replace(
         /(<(?:script|link|img|source|iframe|video|audio)\b[^>]*?\b(?:src|href)=["'])([^"']+)(["'])/gi,
         (match, prefix, urlVal, quote) => {
@@ -484,7 +553,7 @@ app.all("/browse", async (req, res) => {
               location.href = abs.includes("/browse?url=") ? abs : PROXY + encodeURIComponent(abs);
             }, true);
 
-            // Handle both GET and POST form submissions (e.g., DuckDuckGo search, logins)
+            // Handle both GET and POST form submissions
             document.addEventListener("submit", function(e) {
               var form = e.target;
               if (!form) return;
