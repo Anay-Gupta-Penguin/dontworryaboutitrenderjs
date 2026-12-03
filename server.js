@@ -24,7 +24,6 @@ const crypto = require("crypto");
 
 const app = express();
 const DB_FILE = path.join(__dirname, "users.json");
-const GAMES_FILE = path.join(__dirname, "games.json");
 
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "4mb" }));
@@ -111,10 +110,10 @@ app.post("/api/signup", (req, res) => {
     pass: hashed,
     lightMode: false,
     bookmarks: [
-      { title: "Wikipedia", url: "https://en.m.wikipedia.org" },
-      { title: "DuckDuckGo", url: "https://html.duckduckgo.com/html/" },
+      { title: "Wikipedia", url: "https://wikipedia.org" },
+      { title: "DuckDuckGo", url: "https://duckduckgo.com" },
       { title: "Archive.org", url: "https://archive.org" },
-      { title: "Hacker News", url: "https://news.ycombinator.com" }
+      { title: "Hacker News", url: "https://ycombinator.com" }
     ]
   };
   writeUsers(users);
@@ -170,71 +169,6 @@ app.post("/api/sync", (req, res) => {
   writeUsers(users);
   res.json({ ok: true });
 });
-
-// --- CDN-Backed Game Library Endpoint (Edit games.json on OCI anytime) ---
-const DEFAULT_CDN_GAMES = [
-  {
-    id: "2048",
-    title: "2048",
-    category: "Puzzle",
-    thumb: "https://cdn.jsdelivr.net/gh/gabrielecirulli/2048@master/meta/apple-touch-icon.png",
-    url: "https://gabrielecirulli.github.io/2048/",
-    direct: true
-  },
-  {
-    id: "hextris",
-    title: "Hextris",
-    category: "Arcade",
-    thumb: "https://cdn.jsdelivr.net/gh/Hextris/hextris@gh-pages/images/facebook-opengraph.png",
-    url: "https://hextris.io/",
-    direct: true
-  },
-  {
-    id: "astray",
-    title: "Astray 3D",
-    category: "Action",
-    thumb: "https://cdn.jsdelivr.net/gh/wwwtyro/Astray@master/img/ball.png",
-    url: "https://wwwtyro.github.io/Astray/",
-    direct: true
-  },
-  {
-    id: "clumsy-bird",
-    title: "Clumsy Bird",
-    category: "Arcade",
-    thumb: "https://cdn.jsdelivr.net/gh/ellisonleao/clumsy-bird@master/data/img/clumsy.png",
-    url: "https://ellisonleao.github.io/clumsy-bird/",
-    direct: true
-  },
-  {
-    id: "radius-raid",
-    title: "Radius Raid",
-    category: "Action",
-    thumb: "https://cdn.jsdelivr.net/gh/jackrugile/radius-raid-js13k@master/icon.png",
-    url: "https://jackrugile.github.io/radius-raid-js13k/",
-    direct: true
-  },
-  {
-    id: "tower-building",
-    title: "Tower Game",
-    category: "Arcade",
-    thumb: "https://cdn.jsdelivr.net/gh/iamkun/tower_game@master/assets/icon.png",
-    url: "https://iamkun.github.io/tower_game/",
-    direct: true
-  }
-];
-
-app.get("/api/games", (req, res) => {
-  try {
-    if (!fs.existsSync(GAMES_FILE)) {
-      fs.writeFileSync(GAMES_FILE, JSON.stringify(DEFAULT_CDN_GAMES, null, 2));
-    }
-    const list = JSON.parse(fs.readFileSync(GAMES_FILE, "utf8"));
-    res.json({ ok: true, games: Array.isArray(list) ? list : DEFAULT_CDN_GAMES });
-  } catch (e) {
-    res.json({ ok: true, games: DEFAULT_CDN_GAMES });
-  }
-});
-
 // --- Live Web Search API (DuckDuckGo Web Index -> Clean Utopia JSON) ---
 app.get("/api/search", async (req, res) => {
   const q = String(req.query.q || "").trim();
@@ -248,7 +182,7 @@ app.get("/api/search", async (req, res) => {
   }
 
   try {
-    const ddgRes = await fetch("https://html.duckduckgo.com/html/", {
+    const ddgRes = await fetch("https://duckduckgo.com", {
       method: "POST",
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -282,11 +216,11 @@ app.get("/api/search", async (req, res) => {
       let rawHref = linkMatch[1];
       if (rawHref.includes("uddg=")) {
         try {
-          const parsed = new URL(rawHref, "https://html.duckduckgo.com");
+          const parsed = new URL(rawHref, "https://duckduckgo.com");
           rawHref = decodeURIComponent(parsed.searchParams.get("uddg") || rawHref);
         } catch (e) {}
       }
-      if (!rawHref.startsWith("http") || rawHref.includes("duckduckgo.com/y.js")) continue;
+      if (!rawHref.startsWith("http") || rawHref.includes("://duckduckgo.com")) continue;
 
       results.push({
         title: decodeEntities(linkMatch[2]),
@@ -343,7 +277,8 @@ function resolveAndProxy(rawUrl, baseUrl, proxyPrefix, proxyHost) {
     trimmed.startsWith("mailto:") ||
     trimmed.startsWith("tel:") ||
     trimmed.startsWith("#") ||
-    trimmed.includes("/browse?url=")
+    trimmed.includes("/browse?url=") ||
+    trimmed.includes("/browse?shield=")
   ) {
     return rawUrl;
   }
@@ -387,7 +322,7 @@ app.all("/browse", async (req, res) => {
     const parsedTarget = new URL(targetUrl);
     let spoofReferer = parsedTarget.origin + "/";
     if (parsedTarget.hostname.includes("crazygames.com")) {
-      spoofReferer = "https://www.crazygames.com/";
+      spoofReferer = "https://crazygames.com";
     }
 
     const fetchOptions = {
@@ -433,6 +368,9 @@ app.all("/browse", async (req, res) => {
     if (contentType.includes("text/html")) {
       let html = await response.text();
 
+      // Strip <base> tags so relative paths don't break when history.replaceState runs
+      html = html.replace(/<base[^>]*>/gi, "");
+
       let adBlockPayload = "";
       if (blockAds) {
         html = html.replace(
@@ -462,7 +400,6 @@ app.all("/browse", async (req, res) => {
           return prefix + resolveAndProxy(urlVal, finalUrl, proxyPrefix, proxyHost) + quote;
         }
       );
-
       const runtimeShim = `
         ${adBlockPayload}
         <script>
@@ -472,6 +409,11 @@ app.all("/browse", async (req, res) => {
             var ORIG_ORIGIN = ${JSON.stringify(parsedOrigin)};
             var SPOOF_REF = ${JSON.stringify(spoofReferer)};
             var PROXY_HOST = ${JSON.stringify(proxyHost)};
+
+            // Store the active target origin so fallback routing works after path spoofing
+            try {
+              document.cookie = "__nova_target=" + encodeURIComponent(ORIG_ORIGIN) + "; path=/; SameSite=None; Secure";
+            } catch (e) {}
 
             function notifyParent() {
               try {
@@ -503,7 +445,7 @@ app.all("/browse", async (req, res) => {
               try {
                 if (!u || typeof u !== "string") return u;
                 if (u.startsWith("data:") || u.startsWith("blob:") || u.startsWith("javascript:") || u.startsWith("#")) return u;
-                if (u.includes("/browse?url=")) return u;
+                if (u.includes("/browse?url=") || u.includes("/browse?shield=")) return u;
                 var abs = new URL(u, ORIG_URL).href;
                 if (PROXY_HOST && abs.includes(PROXY_HOST)) return u;
                 if (abs.startsWith("http://") || abs.startsWith("https://")) {
@@ -537,25 +479,36 @@ app.all("/browse", async (req, res) => {
 
             var origPush = history.pushState;
             var origReplace = history.replaceState;
-            function safeStateUrl(u) {
-              if (!u) return u;
+
+            // Spoof initial pathname so SPA routers (Next.js/React) see "/" instead of "/browse"
+            try {
+              var parsedOrig = new URL(ORIG_URL);
+              var targetPath = parsedOrig.pathname + parsedOrig.search + parsedOrig.hash;
+              origReplace.call(history, history.state, "", targetPath);
+            } catch (e) {}
+
+            function handleStateChange(origFn, state, title, url) {
+              if (!url) return origFn.call(history, state, title, url);
               try {
-                var abs = new URL(String(u), ORIG_URL).href;
+                var abs = new URL(String(url), ORIG_URL).href;
                 ORIG_URL = abs;
+                var nextParsed = new URL(abs);
+                document.cookie = "__nova_target=" + encodeURIComponent(nextParsed.origin) + "; path=/; SameSite=None; Secure";
                 notifyParent();
-                return PROXY + encodeURIComponent(abs);
+                return origFn.call(history, state, title, nextParsed.pathname + nextParsed.search + nextParsed.hash);
               } catch (e) {
-                return location.href;
+                return origFn.call(history, state, title, url);
               }
             }
+
             history.pushState = function(state, title, url) {
               try {
-                return origPush.call(history, state, title, url ? safeStateUrl(url) : url);
+                return handleStateChange(origPush, state, title, url);
               } catch (e) {}
             };
             history.replaceState = function(state, title, url) {
               try {
-                return origReplace.call(history, state, title, url ? safeStateUrl(url) : url);
+                return handleStateChange(origReplace, state, title, url);
               } catch (e) {}
             };
 
@@ -605,14 +558,14 @@ app.all("/browse", async (req, res) => {
               if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) return;
               e.preventDefault();
               var abs = new URL(rawHref, ORIG_URL).href;
-              location.href = abs.includes("/browse?url=") ? abs : PROXY + encodeURIComponent(abs);
+              location.href = (abs.includes("/browse?url=") || abs.includes("/browse?shield=")) ? abs : PROXY + encodeURIComponent(abs);
             }, true);
 
             document.addEventListener("submit", function(e) {
               var form = e.target;
               if (!form) return;
               var rawAction = form.getAttribute("action") || ORIG_URL;
-              if (rawAction.includes("/browse?url=")) return;
+              if (rawAction.includes("/browse?url=") || rawAction.includes("/browse?shield=")) return;
               e.preventDefault();
               var absAction = new URL(rawAction, ORIG_URL).href;
               var method = (form.method || "GET").toUpperCase();
@@ -657,6 +610,33 @@ app.all("/browse", async (req, res) => {
     clearTimeout(timeout);
     res.status(504).send("Page timed out or failed: " + err.message);
   }
+});
+
+// --- Fallback Catch-All for Unproxied SPA Assets & API Calls ---
+app.use((req, res) => {
+  const ref = req.headers["referer"] || "";
+  const match = ref.match(/[?&]url=([^&]+)/);
+  if (match) {
+    try {
+      const origin = new URL(decodeURIComponent(match[1])).origin;
+      const forwardUrl = origin + req.originalUrl;
+      return res.redirect(307, `/browse?url=${encodeURIComponent(forwardUrl)}`);
+    } catch (e) {}
+  }
+
+  const cookieHeader = req.headers["cookie"] || "";
+  const cookieMatch = cookieHeader.match(/(?:^|;\s*)__nova_target=([^;]+)/);
+  if (cookieMatch) {
+    try {
+      const origin = decodeURIComponent(cookieMatch[1]);
+      if (origin.startsWith("http")) {
+        const forwardUrl = origin + req.originalUrl;
+        return res.redirect(307, `/browse?url=${encodeURIComponent(forwardUrl)}`);
+      }
+    } catch (e) {}
+  }
+
+  res.status(404).send("Not found");
 });
 
 const PORT = process.env.PORT || 3010;
