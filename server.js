@@ -114,10 +114,10 @@ app.post("/api/signup", (req, res) => {
     pass: hashed,
     lightMode: false,
     bookmarks: [
-      { title: "Wikipedia", url: "https://wikipedia.org" },
-      { title: "DuckDuckGo", url: "https://duckduckgo.com" },
+      { title: "Wikipedia", url: "https://en.m.wikipedia.org" },
+      { title: "DuckDuckGo", url: "https://html.duckduckgo.com/html/" },
       { title: "Archive.org", url: "https://archive.org" },
-      { title: "Hacker News", url: "https://ycombinator.com" }
+      { title: "Hacker News", url: "https://news.ycombinator.com" }
     ]
   };
   writeUsers(users);
@@ -186,7 +186,7 @@ app.get("/api/search", async (req, res) => {
   }
 
   try {
-    const ddgRes = await fetch("https://duckduckgo.com", {
+    const ddgRes = await fetch("https://html.duckduckgo.com/html/", {
       method: "POST",
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -220,7 +220,7 @@ app.get("/api/search", async (req, res) => {
       let rawHref = linkMatch[1];
       if (rawHref.includes("uddg=")) {
         try {
-          const parsed = new URL(rawHref, "https://duckduckgo.com");
+          const parsed = new URL(rawHref, "https://html.duckduckgo.com");
           rawHref = decodeURIComponent(parsed.searchParams.get("uddg") || rawHref);
         } catch (e) {}
       }
