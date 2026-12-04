@@ -1,12 +1,17 @@
 {
-  "name": "mini-browser-proxy",
-  "version": "2.0.0",
+  "name": "nova-utopia",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
-    "express": "^4.19.2",
-    "ws": "^8.18.0"
+    "@mercuryworkshop/proxy-bootstrap": "latest",
+    "express": "^4.19.2"
   }
 }
