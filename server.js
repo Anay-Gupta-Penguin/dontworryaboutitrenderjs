@@ -19,6 +19,7 @@ const { routeRequest, routeUpgrade } = await bootstrap();
 
 // --- Wisp tunnel restrictions: no private/loopback targets; block ad & tracker hosts (like an ad blocker) ---
 try {
+  if (process.env.WISP_RESTRICT === "0") throw new Error("disabled by WISP_RESTRICT=0");
   const { server: wisp } = await import("@mercuryworkshop/wisp-js/server");
   wisp.options.allow_private_ips = false;
   wisp.options.allow_loopback_ips = false;
