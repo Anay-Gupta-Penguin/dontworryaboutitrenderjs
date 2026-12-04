@@ -2,6 +2,7 @@
 import http from "node:http";
 import path from "node:path";
 import dns from "node:dns";
+import crypto from "node:crypto";
 import express from "express";
 import { fileURLToPath } from "node:url";
 import { bootstrap } from "@mercuryworkshop/proxy-bootstrap";
@@ -15,6 +16,28 @@ const PORT = process.env.PORT || 3010;
 
 // Downloads Scramjet + transport from npm at startup (needs internet access)
 const { routeRequest, routeUpgrade } = await bootstrap();
+
+// --- Wisp tunnel restrictions: no private/loopback targets; block ad & tracker hosts (like an ad blocker) ---
+try {
+  const { server: wisp } = await import("@mercuryworkshop/wisp-js/server");
+  wisp.options.allow_private_ips = false;
+  wisp.options.allow_loopback_ips = false;
+  if (process.env.BLOCK_ADS !== "0") {
+    wisp.options.hostname_blacklist = [
+      /(^|\.)doubleclick\.net$/, /(^|\.)googlesyndication\.com$/, /(^|\.)googleadservices\.com$/,
+      /(^|\.)google-analytics\.com$/, /(^|\.)googletagmanager\.com$/, /(^|\.)adnxs\.com$/,
+      /(^|\.)criteo\.(com|net)$/, /(^|\.)taboola\.com$/, /(^|\.)outbrain\.com$/,
+      /(^|\.)pubmatic\.com$/, /(^|\.)rubiconproject\.com$/, /(^|\.)casalemedia\.com$/,
+      /(^|\.)adsrvr\.org$/, /(^|\.)amazon-adsystem\.com$/, /(^|\.)smartadserver\.com$/,
+      /(^|\.)kargo\.com$/, /(^|\.)nexx360\.io$/, /(^|\.)the-ozone-project\.com$/,
+      /(^|\.)media\.net$/, /(^|\.)moatads\.com$/, /(^|\.)scorecardresearch\.com$/,
+      /(^|\.)openx\.net$/, /(^|\.)mgid\.com$/, /(^|\.)sentry\.io$/
+    ];
+  }
+  console.log("Wisp restrictions applied (private IPs blocked, ad blocking " + (process.env.BLOCK_ADS !== "0" ? "on" : "off") + ")");
+} catch (e) {
+  console.warn("Could not apply Wisp restrictions:", e.message);
+}
 
 const app = express();
 app.set("trust proxy", 1);
@@ -45,7 +68,14 @@ setInterval(() => attempts.clear(), 60 * 60 * 1000).unref();
 
 const reply = (res, [status, body]) => res.status(status).json(body);
 
-app.post("/api/signup", (req, res) => { if (!throttled(req, res)) reply(res, auth.signup(req.body.username, req.body.password)); });
+const INVITE = String(process.env.INVITE_CODE || "");
+app.post("/api/signup", (req, res) => {
+  if (throttled(req, res)) return;
+  const given = String(req.body.invite || "");
+  const ok = INVITE && given.length === INVITE.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(INVITE));
+  if (!ok) return res.status(403).json({ ok: false, error: INVITE ? "Wrong invite code." : "Sign-ups are closed." });
+  reply(res, auth.signup(req.body.username, req.body.password));
+});
 app.post("/api/signin", (req, res) => { if (!throttled(req, res)) reply(res, auth.signin(req.body.username, req.body.password)); });
 app.post("/api/session", (req, res) => reply(res, auth.session(req.body.username, req.body.token)));
 app.post("/api/sync", (req, res) => reply(res, auth.sync(req.body.username, req.body.token, req.body.bookmarks, req.body.lightMode)));
