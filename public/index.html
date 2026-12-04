@@ -860,6 +860,7 @@
       <div class="field">
         <label>Password</label>
         <input type="password" id="in-pass" placeholder="enter password..." onkeydown="if(event.key==='Enter') doAuth()">
+        <input type="text" id="in-invite" placeholder="invite code" autocomplete="off" style="display:none;margin-top:8px" onkeydown="if(event.key==='Enter') doAuth()">
       </div>
 
       <div class="err-msg" id="auth-err"></div>
@@ -906,6 +907,7 @@
     </div>
     <button class="icon-btn" id="bm-star" onclick="starCurrentPage()" title="Bookmark This Page">&#9734;</button>
     <button class="icon-btn" onclick="toggleHistoryDrawer()" title="Browsing History">&#128339;</button>
+    <button class="icon-btn" onclick="copyDebugReport()" title="Copy debug report for this tab">&#128030;</button>
     <div class="load-progress" id="load-progress"></div>
   </div>
 
@@ -1307,6 +1309,51 @@
       updateStar();
     }
 
+
+    /* ---- Debug report: collects errors + iframe info from the active tab, copies to clipboard ---- */
+    var dbgLog = {};
+    function hookWin(w, tag, id) {
+      try {
+        if (!w || w.__novaHooked) return;
+        w.__novaHooked = true;
+        var add = function(m) { (dbgLog[id] = dbgLog[id] || []).push(tag + " " + m); if (dbgLog[id].length > 60) dbgLog[id].shift(); };
+        w.addEventListener("error", function(e) { add("JS error: " + e.message + " @" + (e.filename || "").slice(-80) + ":" + e.lineno); });
+        w.addEventListener("unhandledrejection", function(e) { add("Promise rejected: " + (e.reason && (e.reason.message || e.reason))); });
+        var ce = w.console.error;
+        w.console.error = function() { add("console.error: " + Array.prototype.slice.call(arguments).join(" ").slice(0, 300)); return ce.apply(this, arguments); };
+      } catch (e) {}
+    }
+    function walkFrames(w, tag, id, out, depth) {
+      hookWin(w, tag, id);
+      try {
+        var fs = w.document.querySelectorAll("iframe");
+        for (var i = 0; i < fs.length; i++) {
+          var f = fs[i], r = f.getBoundingClientRect();
+          out.push(tag + " iframe[" + i + "] " + Math.round(r.width) + "x" + Math.round(r.height) + " src=" + (f.getAttribute("src") || "").slice(0, 200));
+          if (depth < 3 && f.contentWindow) walkFrames(f.contentWindow, tag + ">" + i, id, out, depth + 1);
+        }
+      } catch (e) { out.push(tag + " (cannot inspect: " + e.message + ")"); }
+    }
+    setInterval(function() {
+      for (var i = 0; i < tabs.length; i++) {
+        var f = document.getElementById("frame-" + tabs[i].id);
+        if (f && f.contentWindow) walkFrames(f.contentWindow, "top", tabs[i].id, [], 0);
+      }
+    }, 2000);
+    function copyDebugReport() {
+      var tab = getActiveTab(), out = [];
+      if (!tab) return;
+      var f = document.getElementById("frame-" + tab.id);
+      out.push("URL: " + tab.url, "Engine error: " + (engineError || "none"), "Scramjet frame ready: " + !!sjFrames[tab.id], "--- iframes ---");
+      if (f && f.contentWindow) walkFrames(f.contentWindow, "top", tab.id, out, 0);
+      out.push("--- errors ---");
+      out = out.concat(dbgLog[tab.id] || ["(none captured)"]);
+      var text = out.join("\n");
+      var done = function() { alert("Debug report copied. Paste it to Claude."); };
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function() { prompt("Copy this:", text); });
+      else prompt("Copy this:", text);
+    }
+
     /* Keyboard Shortcuts */
     document.addEventListener("keydown", function(e) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "t") {
@@ -1374,6 +1421,7 @@
       document.getElementById("tab-in").classList.toggle("active", mode === "in");
       document.getElementById("tab-up").classList.toggle("active", mode === "up");
       document.getElementById("auth-submit-btn").textContent = mode === "in" ? "Sign In" : "Create Account";
+      document.getElementById("in-invite").style.display = mode === "up" ? "block" : "none";
       document.getElementById("auth-err").textContent = "";
     }
 
@@ -1403,7 +1451,7 @@
         var res = await fetch(API_BASE + endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username: username, password: password })
+          body: JSON.stringify({ username: username, password: password, invite: document.getElementById("in-invite").value.trim() })
         });
         var data = await res.json();
 
