@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Bare Scramjet test</title>
+  <script src="/bootstrap-init.js"></script>
+  <style>
+    body { margin: 0; font-family: sans-serif; background: #111; color: #eee; }
+    form { display: flex; gap: 8px; padding: 8px; }
+    input { flex: 1; padding: 8px; }
+    iframe { width: 100%; height: calc(100vh - 56px); border: 0; background: #fff; }
+  </style>
+</head>
+<body>
+  <form id="f">
+    <input id="u" value="https://www.crazygames.com/game/bloxdhop-io">
+    <button>Go</button>
+    <span id="s">starting…</span>
+  </form>
+  <iframe id="frame"></iframe>
+  <script type="module">
+    const status = document.getElementById("s");
+    try {
+      const controller = await initBootstrap();
+      const frame = controller.createFrame(document.getElementById("frame"));
+      status.textContent = "ready";
+      document.getElementById("f").addEventListener("submit", (e) => {
+        e.preventDefault();
+        frame.go(document.getElementById("u").value);
+      });
+      frame.go(document.getElementById("u").value);
+    } catch (err) {
+      status.textContent = "failed: " + err.message;
+    }
+  </script>
+</body>
+</html>
