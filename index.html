@@ -1,0 +1,1775 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Nova Browser</title>
+  <style>
+    :root {
+      --bg: #040706;
+      --bg-grad:
+        radial-gradient(ellipse 90% 55% at 50% -15%, rgba(16, 185, 129, 0.24) 0%, transparent 65%),
+        radial-gradient(circle at 88% 88%, rgba(6, 95, 70, 0.22) 0%, transparent 50%),
+        radial-gradient(circle at 12% 75%, rgba(16, 185, 129, 0.08) 0%, transparent 45%),
+        #040706;
+      --tab-strip: #020403;
+      --surface: rgba(10, 17, 14, 0.88);
+      --card: rgba(14, 24, 20, 0.78);
+      --card-hover: rgba(20, 35, 29, 0.94);
+      --text: #ecfdf5;
+      --subtext: #86efac;
+      --muted: #6e9484;
+      --border: rgba(52, 211, 153, 0.14);
+      --border-strong: rgba(52, 211, 153, 0.34);
+      --highlight: rgba(255, 255, 255, 0.06);
+      --accent: #10b981;
+      --accent-bright: #34d399;
+      --accent-glow: rgba(16, 185, 129, 0.28);
+      --shield-bg: rgba(16, 185, 129, 0.13);
+      --shield-text: #34d399;
+      --danger: #fb7185;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    body.light {
+      --bg: #edf6f2;
+      --bg-grad:
+        radial-gradient(ellipse 90% 55% at 50% -15%, rgba(16, 185, 129, 0.2) 0%, transparent 65%),
+        radial-gradient(circle at 85% 85%, rgba(167, 243, 208, 0.4) 0%, transparent 50%),
+        #edf6f2;
+      --tab-strip: #d6eae1;
+      --surface: rgba(255, 255, 255, 0.88);
+      --card: rgba(255, 255, 255, 0.86);
+      --card-hover: #ffffff;
+      --text: #05261c;
+      --subtext: #047857;
+      --muted: #4b7365;
+      --border: rgba(5, 150, 105, 0.15);
+      --border-strong: rgba(5, 150, 105, 0.34);
+      --highlight: rgba(255, 255, 255, 0.85);
+      --accent: #059669;
+      --accent-bright: #10b981;
+      --accent-glow: rgba(5, 150, 105, 0.2);
+      --shield-bg: #d1fae5;
+      --shield-text: #065f46;
+      --danger: #e11d48;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      background-image: var(--bg-grad);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+
+    /* Floating Pill Tab Bar */
+    .tab-bar {
+      height: 42px;
+      background: var(--tab-strip);
+      display: flex;
+      align-items: center;
+      padding: 5px 10px 0;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab-bar::-webkit-scrollbar { display: none; }
+
+    .browser-tab {
+      height: 33px;
+      min-width: 118px;
+      max-width: 205px;
+      padding: 0 11px;
+      border-radius: 11px 11px 0 0;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid transparent;
+      border-bottom: none;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      user-select: none;
+      flex-shrink: 0;
+      transition: all 0.18s var(--ease);
+    }
+    .browser-tab:hover {
+      background: rgba(52, 211, 153, 0.07);
+      color: var(--text);
+    }
+    .browser-tab.active {
+      background: var(--surface);
+      border-color: var(--border-strong);
+      box-shadow: inset 0 1px 0 var(--highlight), 0 -4px 16px rgba(16, 185, 129, 0.12);
+      color: var(--text);
+    }
+
+    .tab-fav {
+      width: 16px;
+      height: 16px;
+      border-radius: 5px;
+      background: rgba(16, 185, 129, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 800;
+      color: var(--accent-bright);
+      flex-shrink: 0;
+    }
+    .tab-fav img { width: 14px; height: 14px; border-radius: 3px; }
+
+    .tab-title {
+      flex: 1;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: -0.1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tab-close {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .tab-close:hover { background: rgba(251, 113, 133, 0.22); color: var(--danger); }
+
+    .new-tab-btn {
+      width: 28px;
+      height: 28px;
+      margin-bottom: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.02);
+      color: var(--text);
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.16s var(--ease);
+    }
+    .new-tab-btn:hover {
+      background: var(--card);
+      border-color: var(--border-strong);
+      transform: scale(1.05);
+    }
+
+    /* Navigation Toolbar */
+    .nav-bar {
+      position: relative;
+      height: 50px;
+      background: var(--surface);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 12px;
+      flex-shrink: 0;
+      z-index: 20;
+    }
+
+    /* Sleek Top Loading Progress Line */
+    .load-progress {
+      position: absolute;
+      bottom: -1px;
+      left: 0;
+      height: 2px;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-bright), #a7f3d0);
+      box-shadow: 0 0 10px var(--accent-bright);
+      opacity: 0;
+      transition: width 0.35s var(--ease), opacity 0.2s ease;
+      pointer-events: none;
+    }
+    .load-progress.active {
+      opacity: 1;
+      width: 78%;
+    }
+    .load-progress.done {
+      opacity: 1;
+      width: 100%;
+    }
+
+    .icon-btn {
+      width: 34px;
+      height: 34px;
+      border: 1px solid transparent;
+      background: transparent;
+      border-radius: 10px;
+      font-size: 14px;
+      cursor: pointer;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: all 0.16s var(--ease);
+    }
+    .icon-btn:hover:not(:disabled) {
+      background: var(--card);
+      border-color: var(--border);
+      transform: translateY(-1px);
+    }
+    .icon-btn:active:not(:disabled) { transform: scale(0.95); }
+    .icon-btn:disabled { opacity: 0.32; cursor: default; }
+
+    .omnibox {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      background: rgba(0, 0, 0, 0.42);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0 14px;
+      height: 36px;
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+      transition: all 0.2s var(--ease);
+    }
+    body.light .omnibox {
+      background: rgba(255, 255, 255, 0.96);
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+    .omnibox:hover { border-color: var(--border-strong); }
+    .omnibox:focus-within {
+      border-color: var(--accent-bright);
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14), 0 4px 16px rgba(16, 185, 129, 0.15);
+    }
+
+    .lock-icon { font-size: 12px; color: var(--accent-bright); flex-shrink: 0; opacity: 0.9; }
+    #nav-url {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      outline: none;
+    }
+    #nav-url::placeholder { color: var(--muted); }
+
+    .shield-pill {
+      background: var(--shield-bg);
+      color: var(--shield-text);
+      border: 1px solid var(--border-strong);
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: all 0.16s var(--ease);
+    }
+    .shield-pill:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 14px var(--accent-glow);
+    }
+
+    /* Slide-Over History Drawer */
+    .history-drawer {
+      position: fixed;
+      top: 96px;
+      right: 14px;
+      width: 330px;
+      max-width: calc(100vw - 28px);
+      max-height: calc(100vh - 112px);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78), inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      z-index: 900;
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+      animation: popIn 0.18s var(--ease);
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .hist-head {
+      padding: 15px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .hist-head h3 { font-size: 14px; font-weight: 700; letter-spacing: -0.2px; }
+    .hist-clear {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--danger);
+      background: rgba(251, 113, 133, 0.1);
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: none;
+      cursor: pointer;
+      transition: background 0.14s ease;
+    }
+    .hist-clear:hover { background: rgba(251, 113, 133, 0.2); }
+    .hist-list { overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+    .hist-item {
+      padding: 10px 12px;
+      border-radius: 13px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      transition: background 0.14s ease;
+    }
+    .hist-item:hover { background: var(--card-hover); }
+    .hist-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hist-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Glassmorphic Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 5, 4, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      z-index: 1000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-card {
+      position: relative;
+      width: 100%;
+      max-width: 395px;
+      background: var(--card);
+      border: 1px solid var(--border-strong);
+      border-radius: 28px;
+      padding: 32px 26px;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.75), inset 0 1px 0 var(--highlight), 0 0 44px rgba(16, 185, 129, 0.14);
+      backdrop-filter: blur(24px);
+      animation: popIn 0.2s var(--ease);
+    }
+    .modal-close-x {
+      position: absolute;
+      top: 18px;
+      right: 18px;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.35);
+      color: var(--muted);
+      font-size: 13px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s ease;
+    }
+    .modal-close-x:hover { color: var(--text); border-color: var(--border-strong); }
+    .logo-badge {
+      width: 54px;
+      height: 54px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #10b981, #047857);
+      color: #ecfdf5;
+      font-size: 25px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto 14px;
+      box-shadow: 0 8px 28px var(--accent-glow);
+      border: 1px solid rgba(167, 243, 208, 0.45);
+    }
+    .modal-card h2 { font-size: 22px; font-weight: 800; text-align: center; letter-spacing: -0.5px; margin-bottom: 5px; }
+    .modal-sub { font-size: 13px; color: var(--muted); text-align: center; margin-bottom: 22px; }
+
+    .tabs {
+      display: flex;
+      background: rgba(0, 0, 0, 0.38);
+      border-radius: 15px;
+      padding: 4px;
+      margin-bottom: 18px;
+      border: 1px solid var(--border);
+    }
+    .tab-btn {
+      flex: 1;
+      padding: 9px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 11px;
+      cursor: pointer;
+      transition: all 0.16s var(--ease);
+    }
+    .tab-btn.active { background: linear-gradient(135deg, #10b981, #059669); color: #02140e; font-weight: 800; }
+
+    .field { margin-bottom: 14px; }
+    .field label {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .field input {
+      width: 100%;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      font-size: 14px;
+      background: rgba(0, 0, 0, 0.38);
+      color: var(--text);
+      outline: none;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .field input:focus {
+      border-color: var(--accent-bright);
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14);
+    }
+    body.light .field input { background: rgba(255, 255, 255, 0.94); }
+
+    .err-msg { color: var(--danger); font-size: 12px; text-align: center; min-height: 18px; margin-bottom: 10px; }
+
+    .primary-btn {
+      width: 100%;
+      padding: 13px;
+      border: none;
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #02140e;
+      font-size: 14px;
+      font-weight: 800;
+      border-radius: 14px;
+      cursor: pointer;
+      margin-bottom: 10px;
+      box-shadow: 0 6px 20px rgba(16, 185, 129, 0.25);
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .primary-btn:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    .secondary-btn {
+      width: 100%;
+      padding: 11px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 14px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .secondary-btn:hover { border-color: var(--border-strong); color: var(--text); }
+    .btn-row { display: flex; gap: 8px; margin-top: 6px; }
+    .btn-row button { margin-bottom: 0; }
+
+    /* Viewport */
+    .viewport { flex: 1; position: relative; width: 100%; overflow: hidden; }
+
+    /* Home Dashboard */
+    #home-view {
+      height: 100%;
+      overflow-y: auto;
+      padding: 22px 20px 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .home-header {
+      width: 100%;
+      max-width: 700px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 32px;
+    }
+    .theme-pill {
+      padding: 8px 15px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      box-shadow: inset 0 1px 0 var(--highlight);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s var(--ease);
+    }
+    .theme-pill:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+
+    .profile-pill {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 5px 14px 5px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      box-shadow: inset 0 1px 0 var(--highlight);
+      cursor: pointer;
+      transition: all 0.18s var(--ease);
+    }
+    .profile-pill:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); }
+    .avatar {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #10b981, #047857);
+      color: #02140e;
+      font-size: 13px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-transform: uppercase;
+    }
+    .profile-name { font-size: 13px; font-weight: 600; }
+
+    .brand-tag {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 3.5px;
+      text-transform: uppercase;
+      color: var(--accent-bright);
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid var(--border);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    .hero-clock {
+      font-size: 52px;
+      font-weight: 800;
+      letter-spacing: -2px;
+      line-height: 1.05;
+      background: linear-gradient(180deg, var(--text) 15%, var(--subtext) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 4px;
+    }
+    .hero-date {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      color: var(--accent-bright);
+      opacity: 0.85;
+      margin-bottom: 6px;
+    }
+    .hero-greet { font-size: 14px; color: var(--muted); margin-bottom: 26px; }
+
+    .hero-search {
+      width: 100%;
+      max-width: 600px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--card);
+      border: 1px solid var(--border-strong);
+      padding: 6px 6px 6px 22px;
+      border-radius: 999px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48), inset 0 1px 0 var(--highlight), 0 0 32px rgba(16, 185, 129, 0.14);
+      margin-bottom: 38px;
+      transition: all 0.2s var(--ease);
+    }
+    .hero-search:focus-within {
+      border-color: var(--accent-bright);
+      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55), 0 0 0 4px rgba(16, 185, 129, 0.14);
+      transform: translateY(-1px);
+    }
+    .hero-search input { flex: 1; border: none; background: transparent; color: var(--text); font-size: 15px; outline: none; }
+    .hero-search input::placeholder { color: var(--muted); }
+    .hero-search button {
+      padding: 11px 24px;
+      border: none;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #02140e;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .hero-search button:hover { filter: brightness(1.07); transform: scale(1.02); }
+
+    .bm-header {
+      width: 100%;
+      max-width: 700px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    .bm-header h3 { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.5px; color: var(--muted); }
+    .add-bm-btn {
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--accent-bright);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.16s var(--ease);
+    }
+    .add-bm-btn:hover { background: var(--card-hover); transform: translateY(-1px); }
+
+    .bm-grid {
+      width: 100%;
+      max-width: 700px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 14px;
+    }
+    .bm-card {
+      position: relative;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 20px 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 var(--highlight), 0 8px 24px rgba(0, 0, 0, 0.22);
+      transition: all 0.22s var(--ease);
+    }
+    .bm-card:hover {
+      background: var(--card-hover);
+      border-color: var(--border-strong);
+      transform: translateY(-3px);
+      box-shadow: inset 0 1px 0 var(--highlight), 0 14px 32px rgba(0, 0, 0, 0.35), 0 0 24px rgba(16, 185, 129, 0.12);
+    }
+    .bm-icon {
+      width: 46px;
+      height: 46px;
+      border-radius: 15px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 11px;
+      font-size: 20px;
+      transition: transform 0.2s var(--ease);
+    }
+    body.light .bm-icon { background: rgba(16, 185, 129, 0.08); }
+    .bm-card:hover .bm-icon { transform: scale(1.06); }
+    .bm-icon img { width: 24px; height: 24px; border-radius: 4px; }
+    .bm-title { font-size: 13px; font-weight: 700; color: var(--text); width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bm-domain { font-size: 11px; color: var(--muted); margin-top: 3px; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .bm-actions {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      display: flex;
+      gap: 4px;
+      opacity: 0.72;
+      transition: opacity 0.15s ease;
+    }
+    .bm-card:hover .bm-actions { opacity: 1; }
+    .bm-mini-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.55);
+      color: var(--muted);
+      font-size: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: color 0.14s ease, border-color 0.14s ease;
+    }
+    .bm-mini-btn:hover { color: var(--text); border-color: var(--border-strong); }
+
+    /* Live Web Search Results View */
+    #search-view {
+      display: none;
+      height: 100%;
+      overflow-y: auto;
+      padding: 20px;
+      background: var(--bg);
+      background-image: var(--bg-grad);
+    }
+    .sr-wrap { max-width: 660px; margin: 0 auto; }
+    .sr-header-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .sr-actions { display: flex; gap: 8px; }
+    .sr-pill-btn {
+      padding: 6px 13px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--accent-bright);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .sr-pill-btn:hover { background: var(--card-hover); transform: translateY(-1px); }
+
+    .sr-item {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 16px 18px;
+      margin-bottom: 11px;
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 var(--highlight);
+      transition: all 0.18s var(--ease);
+    }
+    .sr-item:hover {
+      background: var(--card-hover);
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+    }
+    .sr-title { color: var(--accent-bright); font-size: 16px; font-weight: 700; margin-bottom: 4px; }
+    .sr-url { color: var(--muted); font-size: 12px; margin-bottom: 6px; word-break: break-all; }
+    .sr-snip { color: var(--text); opacity: 0.85; font-size: 13px; line-height: 1.5; }
+
+    /* Frame Banner & Compatibility Fallback */
+    #frame-banner {
+      display: none;
+      background: var(--surface);
+      color: var(--muted);
+      padding: 6px 14px;
+      font-size: 12px;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    #frame-banner.warn {
+      background: rgba(251, 113, 133, 0.14);
+      border-bottom-color: rgba(251, 113, 133, 0.35);
+      color: var(--text);
+    }
+    .banner-center { flex: 1; text-align: center; }
+    #frame-banner .fs-btn {
+      margin-left: 8px;
+      padding: 3px 11px;
+      border: 1px solid var(--accent-bright);
+      background: transparent;
+      color: var(--accent-bright);
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    #frame-banner .fs-btn:hover {
+      background: var(--accent-bright);
+      color: #02140e;
+    }
+    #frame-banner.warn .fs-btn {
+      border-color: var(--danger);
+      background: var(--danger);
+      color: #fff;
+    }
+    .banner-close {
+      width: 22px;
+      height: 22px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      border-radius: 50%;
+      font-size: 10px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #frames-container { width: 100%; height: 100%; display: none; }
+    #frames-container iframe { width: 100%; height: 100%; border: none; background: #fff; display: none; }
+  </style>
+</head>
+<body>
+
+  <!-- Optional Sign-In Modal -->
+  <div class="modal-backdrop" id="auth-modal">
+    <div class="modal-card">
+      <button class="modal-close-x" onclick="closeAuthModal()" title="Close">&#10005;</button>
+      <div class="logo-badge">N</div>
+      <h2>Nova UTOPIA</h2>
+      <p class="modal-sub">Sign in to sync your shortcuts &amp; theme across devices</p>
+
+      <div class="tabs">
+        <button class="tab-btn active" id="tab-in" onclick="setAuthTab('in')">Sign In</button>
+        <button class="tab-btn" id="tab-up" onclick="setAuthTab('up')">Create Account</button>
+      </div>
+
+      <div class="field">
+        <label>Username (lowercase only)</label>
+        <input type="text" id="in-user" placeholder="enter lowercase username..." autocomplete="username" autocapitalize="none" spellcheck="false" style="text-transform: lowercase;" oninput="this.value = this.value.toLowerCase().replace(/\s+/g, '')">
+      </div>
+      <div class="field">
+        <label>Password</label>
+        <input type="password" id="in-pass" placeholder="enter password..." onkeydown="if(event.key==='Enter') doAuth()">
+      </div>
+
+      <div class="err-msg" id="auth-err"></div>
+
+      <button class="primary-btn" id="auth-submit-btn" onclick="doAuth()">Sign In</button>
+      <button class="secondary-btn" onclick="signOutToGuest()">Sign Out / Guest Mode</button>
+    </div>
+  </div>
+
+  <!-- Add / Edit Bookmark Modal -->
+  <div class="modal-backdrop" id="bm-modal">
+    <div class="modal-card">
+      <h2 id="bm-modal-title">Add Shortcut</h2>
+      <p class="modal-sub">Pin a site to your Utopia dashboard</p>
+
+      <div class="field">
+        <label>Name</label>
+        <input type="text" id="bm-name-input" placeholder="e.g. YouTube, Wikipedia">
+      </div>
+      <div class="field">
+        <label>Website URL</label>
+        <input type="text" id="bm-url-input" placeholder="https://example.com" onkeydown="if(event.key==='Enter') saveBmModal()">
+      </div>
+
+      <div class="btn-row">
+        <button class="secondary-btn" onclick="closeBmModal()">Cancel</button>
+        <button class="primary-btn" onclick="saveBmModal()">Save Shortcut</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top Tab Strip -->
+  <div class="tab-bar" id="tab-bar"></div>
+
+  <!-- Navigation Bar -->
+  <div class="nav-bar">
+    <button class="icon-btn" id="btn-back" onclick="goBack()" title="Back">&#8592;</button>
+    <button class="icon-btn" id="btn-fwd" onclick="goForward()" title="Forward">&#8594;</button>
+    <button class="icon-btn" onclick="reloadPage()" title="Reload">&#8635;</button>
+    <button class="icon-btn" onclick="goHome()" title="Home">&#127968;</button>
+    <div class="omnibox">
+      <span class="lock-icon">&#128274;</span>
+      <input type="text" id="nav-url" placeholder="Search the web or enter address (Ctrl+L)" onfocus="this.select()" onkeydown="if(event.key==='Enter') handleInput(this.value)">
+    </div>
+    <button class="icon-btn" id="bm-star" onclick="starCurrentPage()" title="Bookmark This Page">&#9734;</button>
+    <button class="icon-btn" onclick="toggleHistoryDrawer()" title="Browsing History">&#128339;</button>
+    <div class="load-progress" id="load-progress"></div>
+  </div>
+
+  <!-- Slide-Over History Panel -->
+  <div class="history-drawer" id="history-drawer">
+    <div class="hist-head">
+      <h3>History</h3>
+      <button class="hist-clear" onclick="clearHistory()">Clear All</button>
+    </div>
+    <div class="hist-list" id="hist-list"></div>
+  </div>
+
+  <!-- Dismissible Frame / Compatibility Banner -->
+  <div id="frame-banner">
+    <div class="banner-center" id="banner-text">
+      Powered by Scramjet.
+      <button class="fs-btn" onclick="reloadPage()">Reload</button>
+    </div>
+    <button class="banner-close" onclick="dismissBanner()" title="Dismiss">&#10005;</button>
+  </div>
+
+  <div class="viewport">
+    <!-- Home Dashboard -->
+    <div id="home-view">
+      <div class="home-header">
+        <button class="theme-pill" id="theme-btn" onclick="toggleTheme()">&#9728;&#65039; Light</button>
+        <div class="profile-pill" onclick="openAccountMenu()" title="Sign In or Switch Account">
+          <div class="avatar" id="avatar-letter">G</div>
+          <span class="profile-name" id="profile-label">Sign In / Guest</span>
+          <span style="font-size:11px;color:var(--muted);">&#9662;</span>
+        </div>
+      </div>
+
+      <div class="brand-tag">NOVA // UTOPIA</div>
+      <div class="hero-clock" id="clock">12:00</div>
+      <div class="hero-date" id="hero-date">Loading date...</div>
+      <div class="hero-greet" id="greeting">Welcome to Nova Utopia</div>
+
+      <div class="hero-search">
+        <input type="text" id="home-search" placeholder="Search the web or enter URL..." onkeydown="if(event.key==='Enter') handleInput(this.value)">
+        <button onclick="handleInput(document.getElementById('home-search').value)">Go</button>
+      </div>
+
+      <div class="bm-header">
+        <h3>Quick Access</h3>
+        <button class="add-bm-btn" onclick="openBmModal(-1)">+ Add Shortcut</button>
+      </div>
+      <div class="bm-grid" id="bm-grid"></div>
+    </div>
+
+    <!-- Live Web Search Results -->
+    <div id="search-view">
+      <div class="sr-wrap" id="sr-list"></div>
+    </div>
+
+    <!-- Independent Iframes for Each Open Tab -->
+    <div id="frames-container"></div>
+  </div>
+
+  <script src="/bootstrap-init.js"></script>
+  <script>
+    var API_BASE = "/api";
+
+    /* ---- Scramjet proxy engine ---- */
+    var engineError = "";
+    var sjFrames = {};
+    var controllerReady = initBootstrap();
+    controllerReady.catch(function(e) {
+      engineError = "Proxy engine failed to start: " + (e && e.message ? e.message : e);
+      console.error(e);
+      try { syncViewportToActiveTab(); } catch (x) {}
+    });
+
+    function attachScramjet(id, frameEl) {
+      controllerReady.then(function(controller) {
+        var sj = controller.createFrame(frameEl, {
+          plugins: [
+            new $scramjetUtils.HttpCachePlugin(),
+            new $scramjetUtils.UrlWatcherPlugin(function(url) { onFrameUrl(id, String(url)); })
+          ]
+        });
+        sjFrames[id] = sj;
+        var t = findTabById(id);
+        if (t && t.pendingUrl) {
+          var u = t.pendingUrl;
+          t.pendingUrl = "";
+          sj.go(u);
+        }
+      }).catch(function() {});
+    }
+
+    function goFrame(tab, url) {
+      tab.pendingGo = true;
+      var sj = sjFrames[tab.id];
+      if (sj) sj.go(url);
+      else tab.pendingUrl = url;
+    }
+
+    /* Called whenever the page inside a tab changes address */
+    function onFrameUrl(id, url) {
+      if (!/^https?:/i.test(url)) return;
+      var tab = findTabById(id);
+      if (!tab || tab.mode !== "web") return;
+      if (tab.pendingGo) {
+        tab.pendingGo = false;
+        if (tab.stack[tab.stackIndex]) tab.stack[tab.stackIndex].url = url;
+      } else if (url !== tab.url) {
+        tab.stack = tab.stack.slice(0, tab.stackIndex + 1);
+        tab.stack.push({ mode: "web", url: url, title: tab.title });
+        tab.stackIndex = tab.stack.length - 1;
+      }
+      tab.url = url;
+      recordHistory(url, tab.title);
+      renderTabBar();
+      if (tab.id === activeTabId) {
+        finishProgress();
+        syncViewportToActiveTab();
+      }
+    }
+
+    /* Page titles (proxied pages share our origin, so we can read them) */
+    setInterval(function() {
+      for (var i = 0; i < tabs.length; i++) {
+        var t = tabs[i];
+        if (t.mode !== "web") continue;
+        var f = document.getElementById("frame-" + t.id);
+        try {
+          var title = f && f.contentDocument && f.contentDocument.title;
+          if (title && title !== t.title) {
+            t.title = title;
+            renderTabBar();
+            if (t.id === activeTabId) syncViewportToActiveTab();
+          }
+        } catch (e) {}
+      }
+    }, 1500);
+
+    var starterBookmarks = [
+      { title: "Wikipedia", url: "https://en.m.wikipedia.org" },
+      { title: "DuckDuckGo", url: "https://html.duckduckgo.com/html/" },
+      { title: "Archive.org", url: "https://archive.org" },
+      { title: "Hacker News", url: "https://news.ycombinator.com" }
+    ];
+
+    function sanitizeBookmarks(list) {
+      if (!Array.isArray(list) || list.length === 0) return starterBookmarks.slice();
+      return list.filter(function(b) { return b && b.url && b.url !== "nova://arcade"; });
+    }
+
+    var authTab = "in";
+    var currentUser = "guest";
+    var lightMode = false;
+    var bannerDismissed = false;
+    var editingBmIndex = -1;
+    var bookmarks = starterBookmarks.slice();
+
+    /* Multi-Tab & Global Browsing History State */
+    var tabs = [];
+    var activeTabId = null;
+    var tabCounter = 1;
+    var browsingHistory = [];
+    var progressTimer = null;
+
+    function startProgress() {
+      var bar = document.getElementById("load-progress");
+      if (!bar) return;
+      clearTimeout(progressTimer);
+      bar.classList.remove("done");
+      bar.classList.add("active");
+    }
+
+    function finishProgress() {
+      var bar = document.getElementById("load-progress");
+      if (!bar) return;
+      bar.classList.remove("active");
+      bar.classList.add("done");
+      progressTimer = setTimeout(function() {
+        bar.classList.remove("done");
+      }, 350);
+    }
+
+    try {
+      var savedHist = JSON.parse(localStorage.getItem("nova_history") || "[]");
+      if (Array.isArray(savedHist)) browsingHistory = savedHist;
+    } catch (e) {}
+
+    function recordHistory(url, title) {
+      if (!url || url.indexOf("http") !== 0) return;
+      var cleanTitle = title || url.replace(/^https?:\/\/(www\.)?/, "").split("/")[0];
+      if (browsingHistory.length > 0 && browsingHistory[0].url === url) {
+        browsingHistory[0].title = cleanTitle;
+      } else {
+        browsingHistory.unshift({
+          url: url,
+          title: cleanTitle,
+          time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        });
+        if (browsingHistory.length > 100) browsingHistory.pop();
+      }
+      try { localStorage.setItem("nova_history", JSON.stringify(browsingHistory)); } catch (e) {}
+      renderHistoryDrawer();
+    }
+
+    function toggleHistoryDrawer() {
+      var drawer = document.getElementById("history-drawer");
+      var open = drawer.style.display === "flex";
+      drawer.style.display = open ? "none" : "flex";
+      if (!open) renderHistoryDrawer();
+    }
+
+    function clearHistory() {
+      browsingHistory = [];
+      try { localStorage.removeItem("nova_history"); } catch (e) {}
+      renderHistoryDrawer();
+    }
+
+    function renderHistoryDrawer() {
+      var list = document.getElementById("hist-list");
+      if (browsingHistory.length === 0) {
+        list.innerHTML = '<div style="padding:20px;text-align:center;font-size:12px;color:var(--muted);">No browsing history yet</div>';
+        return;
+      }
+      list.innerHTML = browsingHistory.map(function(h) {
+        return (
+          '<div class="hist-item" onclick="document.getElementById(\'history-drawer\').style.display=\'none\'; openUrl(\'' + escapeAttr(h.url) + '\', \'' + escapeAttr(h.title) + '\')">' +
+            '<div class="hist-title">' + escapeHtml(h.title) + '</div>' +
+            '<div class="hist-sub">' + escapeHtml(h.time) + ' &bull; ' + escapeHtml(h.url) + '</div>' +
+          '</div>'
+        );
+      }).join("");
+    }
+
+    /* Tab Management */
+    function getActiveTab() {
+      for (var i = 0; i < tabs.length; i++) {
+        if (tabs[i].id === activeTabId) return tabs[i];
+      }
+      return tabs[0];
+    }
+
+    function createTab(initialUrl, initialTitle) {
+      var id = "tab-" + (tabCounter++);
+      var frame = document.createElement("iframe");
+      frame.id = "frame-" + id;
+      frame.setAttribute("allow", "fullscreen; gamepad; clipboard-read; clipboard-write");
+      frame.onload = function() {
+        if (id === activeTabId) finishProgress();
+      };
+      frame.onerror = function() {
+        if (id === activeTabId) finishProgress();
+        var t = findTabById(id);
+        if (t) {
+          t.loadError = true;
+          if (t.id === activeTabId) syncViewportToActiveTab();
+        }
+      };
+      document.getElementById("frames-container").appendChild(frame);
+      attachScramjet(id, frame);
+
+      var tab = {
+        id: id,
+        title: initialTitle || "New Tab",
+        url: "",
+        loadError: false,
+        pendingUrl: "",
+        pendingGo: false,
+        mode: "home",
+        searchQuery: "",
+        stack: [],
+        stackIndex: -1
+      };
+      tabs.push(tab);
+      switchTab(id);
+      if (initialUrl) openUrl(initialUrl, initialTitle);
+    }
+
+    function findTabById(id) {
+      for (var i = 0; i < tabs.length; i++) {
+        if (tabs[i].id === id) return tabs[i];
+      }
+      return null;
+    }
+
+    function switchTab(id) {
+      activeTabId = id;
+      renderTabBar();
+      syncViewportToActiveTab();
+    }
+
+    function closeTab(id, e) {
+      if (e) e.stopPropagation();
+      var idx = -1;
+      for (var i = 0; i < tabs.length; i++) {
+        if (tabs[i].id === id) { idx = i; break; }
+      }
+      if (idx === -1) return;
+
+      var frame = document.getElementById("frame-" + id);
+      if (frame) frame.remove();
+      delete sjFrames[id];
+      tabs.splice(idx, 1);
+
+      if (tabs.length === 0) {
+        createTab();
+      } else if (activeTabId === id) {
+        var nextTab = tabs[Math.max(0, idx - 1)];
+        switchTab(nextTab.id);
+      } else {
+        renderTabBar();
+      }
+    }
+
+    function renderTabBar() {
+      var bar = document.getElementById("tab-bar");
+      bar.innerHTML = "";
+
+      tabs.forEach(function(tab) {
+        var el = document.createElement("div");
+        el.className = "browser-tab" + (tab.id === activeTabId ? " active" : "");
+        el.onclick = function() { switchTab(tab.id); };
+
+        var favHtml = '<span class="tab-fav">N</span>';
+        if (tab.url && tab.url.indexOf("http") === 0) {
+          try {
+            var domain = new URL(tab.url).hostname;
+            var iconUrl = "https://www.google.com/s2/favicons?sz=32&domain=" + encodeURIComponent(domain);
+            favHtml = '<span class="tab-fav"><img src="' + iconUrl + '" alt=""></span>';
+          } catch (e) {}
+        }
+
+        el.innerHTML =
+          favHtml +
+          '<span class="tab-title">' + escapeHtml(tab.title || "New Tab") + '</span>' +
+          '<button class="tab-close" title="Close Tab" onclick="closeTab(\'' + tab.id + '\', event)">&#10005;</button>';
+        bar.appendChild(el);
+      });
+
+      var addBtn = document.createElement("button");
+      addBtn.className = "new-tab-btn";
+      addBtn.title = "New Tab (Ctrl+T)";
+      addBtn.innerHTML = "+";
+      addBtn.onclick = function() { createTab(); };
+      bar.appendChild(addBtn);
+    }
+
+    function syncViewportToActiveTab() {
+      var tab = getActiveTab();
+      if (!tab) return;
+
+      document.getElementById("home-view").style.display = "none";
+      document.getElementById("search-view").style.display = "none";
+      document.getElementById("frames-container").style.display = "none";
+
+      var banner = document.getElementById("frame-banner");
+      var bannerText = document.getElementById("banner-text");
+      banner.style.display = "none";
+      banner.classList.remove("warn");
+
+      var frames = document.querySelectorAll("#frames-container iframe");
+      for (var i = 0; i < frames.length; i++) {
+        frames[i].style.display = "none";
+      }
+
+      document.getElementById("btn-back").disabled = tab.stackIndex <= 0;
+      document.getElementById("btn-fwd").disabled = tab.stackIndex >= tab.stack.length - 1;
+
+      if (tab.mode === "home") {
+        document.getElementById("nav-url").value = "";
+        document.getElementById("home-view").style.display = "flex";
+        renderBookmarks();
+      } else if (tab.mode === "search") {
+        document.getElementById("nav-url").value = tab.searchQuery;
+        document.getElementById("search-view").style.display = "block";
+      } else if (tab.mode === "web") {
+        document.getElementById("nav-url").value = tab.url;
+
+        var isSpa404 = tab.loadError || (tab.title && tab.title.toLowerCase().indexOf("404") !== -1);
+        if (engineError) {
+          banner.classList.add("warn");
+          bannerText.textContent = engineError;
+          banner.style.display = "flex";
+        } else if (isSpa404) {
+          banner.classList.add("warn");
+          bannerText.innerHTML =
+            'Page reported a 404 or routing error on the server. ' +
+            '<button class="fs-btn" onclick="reloadPage()">Retry &#8635;</button>';
+          banner.style.display = "flex";
+        } else if (!bannerDismissed) {
+          bannerText.innerHTML =
+            'Powered by Scramjet. ' +
+            '<button class="fs-btn" onclick="reloadPage()">Reload</button>';
+          banner.style.display = "flex";
+        }
+
+        document.getElementById("frames-container").style.display = "block";
+        var activeFrame = document.getElementById("frame-" + tab.id);
+        if (activeFrame) activeFrame.style.display = "block";
+      }
+      updateStar();
+    }
+
+    /* Keyboard Shortcuts */
+    document.addEventListener("keydown", function(e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        createTab();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        if (activeTabId) closeTab(activeTabId);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        var navInput = document.getElementById("nav-url");
+        navInput.focus();
+        navInput.select();
+      }
+    });
+
+    /* Persistent Session Memory */
+    function saveSession(user, token) {
+      var payload = JSON.stringify({ user: user, token: token });
+      try { document.cookie = "nova_sess=" + encodeURIComponent(payload) + "; max-age=2592000; path=/; SameSite=Lax"; } catch (e) {}
+      try { localStorage.setItem("nova_sess", payload); } catch (e) {}
+    }
+
+    function readSession() {
+      try {
+        var match = document.cookie.match(/(?:^|;\s*)nova_sess=([^;]+)/);
+        if (match) return JSON.parse(decodeURIComponent(match[1]));
+      } catch (e) {}
+      try {
+        var raw = localStorage.getItem("nova_sess");
+        if (raw) return JSON.parse(raw);
+      } catch (e) {}
+      return null;
+    }
+
+    function clearSession() {
+      try { document.cookie = "nova_sess=; max-age=0; path=/"; } catch (e) {}
+      try { localStorage.removeItem("nova_sess"); } catch (e) {}
+    }
+
+    /* Clock & Date */
+    function updateClock() {
+      var now = new Date();
+      var h = now.getHours();
+      var m = String(now.getMinutes()).padStart(2, "0");
+      var ampm = h >= 12 ? "PM" : "AM";
+      h = h % 12 || 12;
+      document.getElementById("clock").textContent = h + ":" + m + " " + ampm;
+      document.getElementById("hero-date").textContent = now.toLocaleDateString(undefined, {
+        weekday: "long",
+        month: "short",
+        day: "numeric"
+      });
+    }
+    setInterval(updateClock, 10000);
+    updateClock();
+
+    /* Server-Backed Accounts */
+    function normalizeUser(raw) {
+      return String(raw || "").trim().toLowerCase().replace(/\s+/g, "");
+    }
+
+    function setAuthTab(mode) {
+      authTab = mode;
+      document.getElementById("tab-in").classList.toggle("active", mode === "in");
+      document.getElementById("tab-up").classList.toggle("active", mode === "up");
+      document.getElementById("auth-submit-btn").textContent = mode === "in" ? "Sign In" : "Create Account";
+      document.getElementById("auth-err").textContent = "";
+    }
+
+    function closeAuthModal() {
+      document.getElementById("auth-modal").style.display = "none";
+      document.getElementById("auth-err").textContent = "";
+    }
+
+    async function doAuth() {
+      var inputEl = document.getElementById("in-user");
+      var username = normalizeUser(inputEl.value);
+      inputEl.value = username;
+      var password = document.getElementById("in-pass").value;
+      var err = document.getElementById("auth-err");
+      var btn = document.getElementById("auth-submit-btn");
+
+      if (!username || !password) {
+        err.textContent = "Enter both username and password.";
+        return;
+      }
+
+      btn.disabled = true;
+      err.textContent = "Connecting to server...";
+
+      try {
+        var endpoint = authTab === "up" ? "/signup" : "/signin";
+        var res = await fetch(API_BASE + endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: username, password: password })
+        });
+        var data = await res.json();
+
+        if (!data.ok) {
+          err.textContent = data.error || "Authentication failed.";
+          return;
+        }
+
+        currentUser = data.user;
+        lightMode = !!data.lightMode;
+        bookmarks = sanitizeBookmarks(data.bookmarks);
+        if (data.token) saveSession(data.user, data.token);
+
+        closeAuthModal();
+        document.getElementById("in-pass").value = "";
+        applyTheme();
+        renderBookmarks();
+      } catch (e) {
+        err.textContent = "Network error: " + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function signOutToGuest() {
+      clearSession();
+      currentUser = "guest";
+      lightMode = false;
+      bookmarks = starterBookmarks.slice();
+      closeAuthModal();
+      document.getElementById("in-pass").value = "";
+      applyTheme();
+      renderBookmarks();
+    }
+
+    function openAccountMenu() {
+      document.getElementById("auth-err").textContent = "";
+      document.getElementById("auth-modal").style.display = "flex";
+    }
+
+    function syncToServer() {
+      if (!currentUser || currentUser === "guest") return;
+      fetch(API_BASE + "/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: currentUser, token: (readSession() || {}).token, bookmarks: bookmarks, lightMode: lightMode })
+      }).catch(function() {});
+    }
+
+    /* Theme */
+    function applyTheme() {
+      document.body.classList.toggle("light", lightMode);
+      document.getElementById("theme-btn").innerHTML = lightMode ? "&#127769; Shadow" : "&#9728;&#65039; Light";
+    }
+    function toggleTheme() {
+      lightMode = !lightMode;
+      applyTheme();
+      syncToServer();
+    }
+
+    /* Bookmarks */
+    function openBmModal(index, prefillTitle, prefillUrl) {
+      editingBmIndex = index;
+      document.getElementById("bm-modal-title").textContent = index >= 0 ? "Edit Shortcut" : "Add Shortcut";
+      if (index >= 0) {
+        document.getElementById("bm-name-input").value = bookmarks[index].title;
+        document.getElementById("bm-url-input").value = bookmarks[index].url;
+      } else {
+        document.getElementById("bm-name-input").value = prefillTitle || "";
+        document.getElementById("bm-url-input").value = prefillUrl || "";
+      }
+      document.getElementById("bm-modal").style.display = "flex";
+    }
+
+    function closeBmModal() {
+      document.getElementById("bm-modal").style.display = "none";
+    }
+
+    function saveBmModal() {
+      var title = document.getElementById("bm-name-input").value.trim();
+      var url = document.getElementById("bm-url-input").value.trim();
+      if (!title || !url) return;
+      if (url.indexOf("http://") !== 0 && url.indexOf("https://") !== 0) url = "https://" + url;
+
+      if (editingBmIndex >= 0) {
+        bookmarks[editingBmIndex] = { title: title, url: url };
+      } else {
+        bookmarks.push({ title: title, url: url });
+      }
+
+      syncToServer();
+      closeBmModal();
+      updateStar();
+      renderBookmarks();
+    }
+
+    function starCurrentPage() {
+      var tab = getActiveTab();
+      if (!tab || !tab.url) {
+        openBmModal(-1);
+        return;
+      }
+      var idx = -1;
+      for (var i = 0; i < bookmarks.length; i++) {
+        if (bookmarks[i].url === tab.url) { idx = i; break; }
+      }
+      if (idx >= 0) {
+        bookmarks.splice(idx, 1);
+        syncToServer();
+        updateStar();
+        renderBookmarks();
+      } else {
+        openBmModal(-1, tab.title, tab.url);
+      }
+    }
+
+    function updateStar() {
+      var tab = getActiveTab();
+      var star = document.getElementById("bm-star");
+      var saved = false;
+      if (tab && tab.url) {
+        for (var i = 0; i < bookmarks.length; i++) {
+          if (bookmarks[i].url === tab.url) { saved = true; break; }
+        }
+      }
+      star.innerHTML = saved ? "&#9733;" : "&#9734;";
+      star.style.color = saved ? "#34d399" : "var(--text)";
+    }
+
+    function renderBookmarks() {
+      var isGuest = !currentUser || currentUser === "guest";
+      document.getElementById("profile-label").textContent = isGuest ? "Sign In / Guest" : currentUser;
+      document.getElementById("avatar-letter").textContent = isGuest ? "G" : currentUser.charAt(0).toUpperCase();
+      document.getElementById("greeting").textContent = isGuest ? "Welcome to Nova Utopia" : "Welcome back, " + currentUser;
+
+      var grid = document.getElementById("bm-grid");
+      grid.innerHTML = "";
+
+      bookmarks.forEach(function(bm, idx) {
+        var card = document.createElement("div");
+        card.className = "bm-card";
+
+        var domain = "";
+        try { domain = new URL(bm.url).hostname.replace(/^www\./, ""); } catch (e) { domain = bm.url; }
+        var favicon = "https://www.google.com/s2/favicons?sz=64&domain=" + encodeURIComponent(domain);
+
+        card.onclick = function() { openUrl(bm.url, bm.title); };
+        card.innerHTML =
+          '<div class="bm-actions">' +
+            '<button class="bm-mini-btn" title="Edit" onclick="event.stopPropagation(); openBmModal(' + idx + ')">&#9998;</button>' +
+            '<button class="bm-mini-btn" title="Delete" onclick="event.stopPropagation(); deleteBm(' + idx + ')">&#10005;</button>' +
+          '</div>' +
+          '<div class="bm-icon"><img src="' + favicon + '" alt=""></div>' +
+          '<div class="bm-title">' + escapeHtml(bm.title) + '</div>' +
+          '<div class="bm-domain">' + escapeHtml(domain) + '</div>';
+        grid.appendChild(card);
+      });
+    }
+
+    function deleteBm(idx) {
+      bookmarks.splice(idx, 1);
+      syncToServer();
+      updateStar();
+      renderBookmarks();
+    }
+
+    /* Navigation, Live Web Search & Server-Only Web Browsing */
+    function dismissBanner() {
+      bannerDismissed = true;
+      document.getElementById("frame-banner").style.display = "none";
+    }
+
+    function handleInput(raw) {
+      var q = raw.trim();
+      if (!q) return;
+      if (q.indexOf("http://") === 0 || q.indexOf("https://") === 0) openUrl(q);
+      else if (q.indexOf(".") !== -1 && q.indexOf(" ") === -1) openUrl("https://" + q);
+      else runSearch(q);
+    }
+
+    async function runSearch(query, fromHistoryStack) {
+      var tab = getActiveTab();
+      if (!tab) return;
+
+      startProgress();
+      tab.mode = "search";
+      tab.url = "";
+      tab.loadError = false;
+      tab.searchQuery = query;
+      tab.title = "Search: " + query;
+
+      if (!fromHistoryStack) {
+        tab.stack = tab.stack.slice(0, tab.stackIndex + 1);
+        tab.stack.push({ mode: "search", query: query });
+        tab.stackIndex = tab.stack.length - 1;
+      }
+
+      renderTabBar();
+      syncViewportToActiveTab();
+
+      var list = document.getElementById("sr-list");
+      var ddgProxyUrl = "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(query);
+
+      list.innerHTML = '<div class="sr-header-bar"><span>Searching the web for "<b>' + escapeHtml(query) + '</b>"...</span></div>';
+
+      try {
+        var res = await fetch(API_BASE + "/search?q=" + encodeURIComponent(query));
+        var data = await res.json();
+        var items = data.results || [];
+        finishProgress();
+
+        var html =
+          '<div class="sr-header-bar">' +
+            '<span>Web Results for "<b>' + escapeHtml(query) + '</b>"</span>' +
+            '<div class="sr-actions">' +
+              '<button class="sr-pill-btn" onclick="openUrl(\'' + escapeAttr(ddgProxyUrl) + '\', \'DDG: ' + escapeAttr(query) + '\')">Open Full Search Page</button>' +
+            '</div>' +
+          '</div>';
+
+        if (items.length === 0) {
+          html += '<div style="font-size:13px;color:var(--muted);">No instant results found. Try <b>Open Full Search Page</b> above.</div>';
+        } else {
+          items.forEach(function(item) {
+            html +=
+              '<div class="sr-item" onclick="openUrl(\'' + escapeAttr(item.url) + '\', \'' + escapeAttr(item.title) + '\')">' +
+                '<div class="sr-title">' + escapeHtml(item.title) + '</div>' +
+                '<div class="sr-url">' + escapeHtml(item.url) + '</div>' +
+                '<div class="sr-snip">' + escapeHtml(item.snippet) + '</div>' +
+              '</div>';
+          });
+        }
+        list.innerHTML = html;
+      } catch (e) {
+        finishProgress();
+        list.innerHTML =
+          '<div class="sr-header-bar">' +
+            '<span>Could not fetch instant results.</span>' +
+            '<div class="sr-actions">' +
+              '<button class="sr-pill-btn" onclick="openUrl(\'' + escapeAttr(ddgProxyUrl) + '\', \'DDG: ' + escapeAttr(query) + '\')">Search via Server</button>' +
+            '</div>' +
+          '</div>';
+      }
+    }
+
+    function openUrl(url, title, fromHistoryStack) {
+      var tab = getActiveTab();
+      if (!tab) return;
+
+      startProgress();
+      var cleanTitle = title || url.replace(/^https?:\/\/(www\.)?/, "").split("/")[0];
+      tab.mode = "web";
+      tab.url = url;
+      tab.title = cleanTitle;
+      tab.loadError = false;
+
+      if (!fromHistoryStack) {
+        tab.stack = tab.stack.slice(0, tab.stackIndex + 1);
+        tab.stack.push({ mode: "web", url: url, title: cleanTitle });
+        tab.stackIndex = tab.stack.length - 1;
+      }
+
+      var frame = document.getElementById("frame-" + tab.id);
+      goFrame(tab, url);
+
+      recordHistory(url, cleanTitle);
+      renderTabBar();
+      syncViewportToActiveTab();
+    }
+
+    function goHome() {
+      var tab = getActiveTab();
+      if (!tab) return;
+      finishProgress();
+      tab.mode = "home";
+      tab.url = "";
+      tab.title = "New Tab";
+      tab.loadError = false;
+      tab.stack.push({ mode: "home" });
+      tab.stackIndex = tab.stack.length - 1;
+
+      tab.pendingUrl = "";
+      tab.pendingGo = false;
+
+      renderTabBar();
+      syncViewportToActiveTab();
+    }
+
+    function goBack() {
+      var tab = getActiveTab();
+      if (!tab) return;
+      if (tab.stackIndex > 0) {
+        tab.stackIndex--;
+        var entry = tab.stack[tab.stackIndex];
+        if (entry.mode === "home") {
+          tab.mode = "home";
+          tab.url = "";
+          tab.title = "New Tab";
+          tab.loadError = false;
+          renderTabBar();
+          syncViewportToActiveTab();
+        } else if (entry.mode === "search") {
+          runSearch(entry.query, true);
+        } else {
+          openUrl(entry.url, entry.title, true);
+        }
+      } else {
+        goHome();
+      }
+    }
+
+    function goForward() {
+      var tab = getActiveTab();
+      if (!tab || tab.stackIndex >= tab.stack.length - 1) return;
+      tab.stackIndex++;
+      var entry = tab.stack[tab.stackIndex];
+      if (entry.mode === "home") {
+        tab.mode = "home";
+        tab.url = "";
+        tab.title = "New Tab";
+        tab.loadError = false;
+        renderTabBar();
+        syncViewportToActiveTab();
+      } else if (entry.mode === "search") {
+        runSearch(entry.query, true);
+      } else {
+        openUrl(entry.url, entry.title, true);
+      }
+    }
+
+    function reloadPage() {
+      var tab = getActiveTab();
+      if (tab && tab.mode === "web" && tab.url) {
+        startProgress();
+        tab.loadError = false;
+        syncViewportToActiveTab();
+        var frame = document.getElementById("frame-" + tab.id);
+        goFrame(tab, tab.url);
+      }
+    }
+
+    function escapeHtml(s) { return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+    function escapeAttr(s) { return String(s || "").replace(/'/g, "\\'").replace(/"/g, "&quot;"); }
+
+    (async function init() {
+      createTab();
+      var saved = readSession();
+      if (saved && saved.user && saved.token) {
+        try {
+          var res = await fetch(API_BASE + "/session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: saved.user, token: saved.token })
+          });
+          var data = await res.json();
+          if (data.ok) {
+            currentUser = data.user;
+            lightMode = !!data.lightMode;
+            bookmarks = sanitizeBookmarks(data.bookmarks);
+            applyTheme();
+            renderBookmarks();
+          } else {
+            clearSession();
+          }
+        } catch (e) {}
+      }
+    })();
+  </script>
+</body>
+</html>
